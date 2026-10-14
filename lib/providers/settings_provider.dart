@@ -24,7 +24,11 @@ class SettingsProvider with ChangeNotifier {
   int get totalStoredRecords => _totalStoredRecords;
   bool get isLoading => _isLoading;
 
-  Future<void> loadSettings() async {
+  Future<void> loadSettings({bool forceReload = false}) async {
+    if (_isLoading == false && !forceReload) {
+      // Already loaded — skip redundant DB round-trip
+      return;
+    }
     try {
       _isOnboardingCompleted = await _settingsRepository.isOnboardingCompleted();
       _enabledPackages = await _settingsRepository.getEnabledPackages();

@@ -19,6 +19,7 @@ class ScanHistoryScreen extends StatefulWidget {
 
 class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
 
   @override
   void initState() {
@@ -26,12 +27,21 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<ScanHistoryProvider>().loadRecords();
     });
+    _scrollController.addListener(_onScroll);
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollController.position.pixels >=
+        _scrollController.position.maxScrollExtent - 200) {
+      context.read<ScanHistoryProvider>().loadMoreRecords();
+    }
   }
 
   void _showFilterSheet() {
@@ -54,13 +64,25 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final history = context.watch<ScanHistoryProvider>();
-    final hasActiveFilter = history.selectedCategory != null || history.selectedPackage != null;
+    final hasActiveFilter = history.hasActiveFilter || _searchController.text.isNotEmpty;
 
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: const Text('Scan History'),
+        title: const Text('Received Items'),
         actions: [
+          // Sort order popup
+          PopupMenuButton<String>(
+            tooltip: 'Sort order',
+            icon: const Icon(Icons.sort, size: 22.0),
+            initialValue: history.sortOrder,
+            onSelected: (val) => history.setSortOrder(val),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'newest', child: Text('Newest first')),
+              PopupMenuItem(value: 'oldest', child: Text('Oldest first')),
+              PopupMenuItem(value: 'risk_desc', child: Text('Highest risk first')),
+            ],
+          ),
           if (history.records.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.delete_sweep_outlined, color: AppColors.textSecondary),
@@ -70,7 +92,7 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
                   context: context,
                   title: 'Clear All History',
                   content:
-                      'Are you sure you want to permanently delete all scanned message records? This action cannot be undone.',
+                      'Permanently delete all scanned message records? This action cannot be undone.',
                   confirmLabel: 'Clear All',
                   isDestructive: true,
                 );
@@ -86,11 +108,13 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
       ),
       body: Column(
         children: [
-          // Search & Filter Bar
+          // ── Search & Filter Bar ──────────────────────────────────────────
           Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.screenHorizontal,
-              vertical: AppSpacing.xs,
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.screenHorizontal,
+              AppSpacing.xs,
+              AppSpacing.screenHorizontal,
+              0,
             ),
             child: Row(
               children: [
@@ -106,11 +130,15 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
                               onPressed: () {
                                 _searchController.clear();
                                 history.setSearchQuery('');
+                                setState(() {}); // update suffix icon visibility
                               },
                             )
                           : null,
                     ),
-                    onChanged: (val) => history.setSearchQuery(val),
+                    onChanged: (val) {
+                      history.setSearchQuery(val);
+                      setState(() {}); // refresh clear button
+                    },
                   ),
                 ),
                 const SizedBox(width: AppSpacing.xs),
@@ -121,11 +149,13 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
                       icon: const Icon(Icons.tune, size: 20.0),
                       style: IconButton.styleFrom(
                         side: BorderSide(
-                          color: hasActiveFilter ? AppColors.primary : AppColors.border,
+                          color: history.hasActiveFilter
+                              ? AppColors.primary
+                              : AppColors.border,
                         ),
                       ),
                     ),
-                    if (hasActiveFilter)
+                    if (history.hasActiveFilter)
                       Positioned(
                         right: 8,
                         top: 8,
@@ -144,35 +174,43 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
             ),
           ),
 
-          // Active filter indicator chip
-          if (hasActiveFilter)
+          // ── Active Filter Chips ──────────────────────────────────────────
+          if (history.selectedCategory != null || history.selectedPackage != null)
             Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.screenHorizontal,
-                vertical: AppSpacing.xxs,
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.screenHorizontal,
+                AppSpacing.xxs,
+                AppSpacing.screenHorizontal,
+                0,
               ),
               child: Row(
                 children: [
                   const Text(
-                    'Active filter: ',
+                    'Filter: ',
                     style: TextStyle(fontSize: 12.0, color: AppColors.textSecondary),
                   ),
                   if (history.selectedCategory != null)
                     Chip(
-                      label: Text(history.selectedCategory!.label, style: const TextStyle(fontSize: 11.5)),
+                      label: Text(history.selectedCategory!.label,
+                          style: const TextStyle(fontSize: 11.5)),
                       onDeleted: () => history.setCategoryFilter(null),
                       visualDensity: VisualDensity.compact,
                     ),
-                  const SizedBox(width: AppSpacing.xs),
+                  if (history.selectedCategory != null && history.selectedPackage != null)
+                    const SizedBox(width: AppSpacing.xs),
                   if (history.selectedPackage != null)
                     Chip(
-                      label: Text(history.selectedPackage!, style: const TextStyle(fontSize: 11.5)),
+                      label: Text(history.selectedPackage!,
+                          style: const TextStyle(fontSize: 11.5)),
                       onDeleted: () => history.setPackageFilter(null),
                       visualDensity: VisualDensity.compact,
                     ),
                   const Spacer(),
                   TextButton(
-                    onPressed: () => history.resetFilters(),
+                    onPressed: () {
+                      _searchController.clear();
+                      history.resetFilters();
+                    },
                     style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
                     child: const Text('Reset', style: TextStyle(fontSize: 12.0)),
                   ),
@@ -180,20 +218,59 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
               ),
             ),
 
+          // ── Result count ────────────────────────────────────────────────
+          if (!history.isLoading && history.records.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.screenHorizontal,
+                AppSpacing.xs,
+                AppSpacing.screenHorizontal,
+                0,
+              ),
+              child: Row(
+                children: [
+                  Text(
+                    '${history.records.length}${history.hasMore ? '+' : ''} result(s)',
+                    style: const TextStyle(
+                      fontSize: 12.0,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                  const Spacer(),
+                  if (history.sortOrder != 'newest')
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+                      decoration: BoxDecoration(
+                        color: AppColors.primarySubtle,
+                        borderRadius: AppSpacing.borderRadiusSm,
+                      ),
+                      child: Text(
+                        history.sortOrder == 'oldest' ? 'Oldest first' : 'Highest risk first',
+                        style: const TextStyle(
+                          fontSize: 11.0,
+                          color: AppColors.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+
           const SizedBox(height: AppSpacing.xs),
 
-          // List or Empty State
+          // ── List or Empty State ──────────────────────────────────────────
           Expanded(
-            child: history.isLoading
+            child: history.isLoading && history.records.isEmpty
                 ? const Center(child: CircularProgressIndicator(strokeWidth: 2.0))
                 : history.records.isEmpty
                     ? EmptyStateView(
                         icon: Icons.history,
-                        title: hasActiveFilter || _searchController.text.isNotEmpty
+                        title: hasActiveFilter
                             ? 'No Matching Results'
                             : 'No Scanned Messages Yet',
-                        message: hasActiveFilter || _searchController.text.isNotEmpty
-                            ? 'No scan records matched your search terms or active filters.'
+                        message: hasActiveFilter
+                            ? 'No scan records matched your search or active filters. Try adjusting the filters.'
                             : 'When notifications arrive from WhatsApp or supported messaging apps, their threat analysis will appear here.',
                         action: hasActiveFilter
                             ? OutlinedButton(
@@ -208,15 +285,29 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
                     : RefreshIndicator(
                         onRefresh: () => history.loadRecords(),
                         child: ListView.separated(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.screenHorizontal,
-                            vertical: AppSpacing.xs,
+                          controller: _scrollController,
+                          padding: const EdgeInsets.fromLTRB(
+                            AppSpacing.screenHorizontal,
+                            0,
+                            AppSpacing.screenHorizontal,
+                            AppSpacing.lg,
                           ),
-                          itemCount: history.records.length,
-                          separatorBuilder: (context, index) => const SizedBox(height: AppSpacing.xs),
+                          itemCount: history.records.length + (history.hasMore ? 1 : 0),
+                          separatorBuilder: (context, index) =>
+                              const SizedBox(height: AppSpacing.xs),
                           itemBuilder: (context, index) {
+                            // Pagination footer
+                            if (index == history.records.length) {
+                              return const Padding(
+                                padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                                child: Center(
+                                  child: CircularProgressIndicator(strokeWidth: 2.0),
+                                ),
+                              );
+                            }
                             final record = history.records[index];
                             return ScanRecordTile(
+                              key: ValueKey(record.id),
                               record: record,
                               onTap: () {
                                 Navigator.of(context).push(
@@ -224,9 +315,11 @@ class _ScanHistoryScreenState extends State<ScanHistoryScreen> {
                                     builder: (_) => MessageDetailsScreen(
                                       record: record,
                                       onDelete: (id) async {
-                                        await history.deleteRecord(id);
+                                        history.deleteRecord(id);
                                         if (context.mounted) {
-                                          context.read<NotificationProvider>().refreshRecentRecords();
+                                          context
+                                              .read<NotificationProvider>()
+                                              .refreshRecentRecords();
                                         }
                                       },
                                     ),

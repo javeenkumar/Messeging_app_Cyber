@@ -142,6 +142,7 @@ class NotificationProvider with ChangeNotifier {
       analysisSource: output.analysisSource,
       explanation: output.explanation,
       notificationKey: key,
+      mediaPath: event['previewPath']?.toString(),
     );
 
     await _scanRepository.insertScanRecord(record);

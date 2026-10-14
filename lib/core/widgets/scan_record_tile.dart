@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_spacing.dart';
@@ -25,6 +26,10 @@ class ScanRecordTile extends StatelessWidget {
             ? record.messageText!.trim()
             : 'Empty message text');
 
+    final bool hasLocalMedia = record.mediaPath != null &&
+        record.mediaPath!.isNotEmpty &&
+        File(record.mediaPath!).existsSync();
+
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surface,
@@ -36,94 +41,118 @@ class ScanRecordTile extends StatelessWidget {
         borderRadius: AppSpacing.borderRadiusMd,
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.md),
-          child: Column(
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Header: App name + Sender + Time
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
-                    decoration: BoxDecoration(
-                      color: AppColors.primarySubtle,
-                      borderRadius: AppSpacing.borderRadiusSm,
-                    ),
-                    child: Text(
-                      record.sourceApp,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.primary,
-                      ),
-                    ),
-                  ),
-                  if (hasSender) ...[
-                    const SizedBox(width: AppSpacing.xs),
-                    Expanded(
-                      child: Text(
-                        sender,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 13.0,
-                          fontWeight: FontWeight.w600,
-                          color: AppColors.textPrimary,
+              // Main text & info column
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Header: App name + Sender + Time
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6.0, vertical: 2.0),
+                          decoration: const BoxDecoration(
+                            color: AppColors.primarySubtle,
+                            borderRadius: AppSpacing.borderRadiusSm,
+                          ),
+                          child: Text(
+                            record.sourceApp,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primary,
+                            ),
+                          ),
                         ),
+                        if (hasSender) ...[
+                          const SizedBox(width: AppSpacing.xs),
+                          Expanded(
+                            child: Text(
+                              sender,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.0,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          const Spacer(),
+                        ],
+                        const SizedBox(width: AppSpacing.xs),
+                        Text(
+                          DateFormatter.formatRelative(record.receivedDateTime),
+                          style: const TextStyle(
+                            fontSize: 12.0,
+                            color: AppColors.textTertiary,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+
+                    // Message Body (Primary content)
+                    Text(
+                      messagePreview,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        color: record.isPreviewHidden ? AppColors.textTertiary : AppColors.textPrimary,
+                        fontStyle: record.isPreviewHidden ? FontStyle.italic : FontStyle.normal,
+                        height: 1.35,
                       ),
                     ),
-                  ] else ...[
-                    const Spacer(),
-                  ],
-                  Text(
-                    DateFormatter.formatRelative(record.receivedDateTime),
-                    style: const TextStyle(
-                      fontSize: 12.0,
-                      color: AppColors.textTertiary,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.xs),
+                    const SizedBox(height: AppSpacing.sm),
 
-              // Message Body (Primary content)
-              Text(
-                messagePreview,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 14.0,
-                  color: record.isPreviewHidden ? AppColors.textTertiary : AppColors.textPrimary,
-                  fontStyle: record.isPreviewHidden ? FontStyle.italic : FontStyle.normal,
-                  height: 1.35,
+                    // Bottom row: Risk label + Matched indicator count or score
+                    Row(
+                      children: [
+                        RiskStatusLabel(
+                          category: record.resultCategory,
+                          isCompact: true,
+                        ),
+                        const Spacer(),
+                        if (record.matchedIndicators.isNotEmpty && !record.isPreviewHidden)
+                          Text(
+                            '${record.matchedIndicators.length} indicator(s)',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        const SizedBox(width: AppSpacing.xxs),
+                        const Icon(
+                          Icons.chevron_right,
+                          size: 16.0,
+                          color: AppColors.textTertiary,
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: AppSpacing.sm),
 
-              // Bottom row: Risk label + Matched indicator count or score
-              Row(
-                children: [
-                  RiskStatusLabel(
-                    category: record.resultCategory,
-                    isCompact: true,
+              // Thumbnail preview if available
+              if (hasLocalMedia) ...[
+                const SizedBox(width: AppSpacing.sm),
+                ClipRRect(
+                  borderRadius: AppSpacing.borderRadiusSm,
+                  child: Image.file(
+                    File(record.mediaPath!),
+                    width: 52.0,
+                    height: 52.0,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
                   ),
-                  const Spacer(),
-                  if (record.matchedIndicators.isNotEmpty && !record.isPreviewHidden)
-                    Text(
-                      '${record.matchedIndicators.length} indicator(s)',
-                      style: const TextStyle(
-                        fontSize: 12.0,
-                        color: AppColors.textSecondary,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  const SizedBox(width: AppSpacing.xxs),
-                  const Icon(
-                    Icons.chevron_right,
-                    size: 16.0,
-                    color: AppColors.textTertiary,
-                  ),
-                ],
-              ),
+                ),
+              ],
             ],
           ),
         ),

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_spacing.dart';
@@ -6,8 +7,9 @@ import '../../core/utils/date_formatter.dart';
 import '../../core/widgets/confirmation_dialog.dart';
 import '../../core/widgets/risk_status_label.dart';
 import '../../data/models/scan_record.dart';
+import '../attachment_scanner/attachment_scanner_screen.dart';
 
-class MessageDetailsScreen extends StatelessWidget {
+class MessageDetailsScreen extends StatefulWidget {
   final ScanRecord record;
   final Future<void> Function(String id)? onDelete;
 
@@ -18,7 +20,70 @@ class MessageDetailsScreen extends StatelessWidget {
   });
 
   @override
+  State<MessageDetailsScreen> createState() => _MessageDetailsScreenState();
+}
+
+class _MessageDetailsScreenState extends State<MessageDetailsScreen> {
+  bool _isSavingMedia = false;
+
+  Future<void> _saveMediaToDownloads(String sourcePath) async {
+    setState(() => _isSavingMedia = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final source = File(sourcePath);
+      if (!await source.exists()) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Media file is no longer accessible on device.')),
+        );
+        return;
+      }
+
+      final fileName = 'SafeShare_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final downloadDir = Directory('/storage/emulated/0/Download');
+
+      String destPath;
+      if (await downloadDir.exists()) {
+        destPath = '${downloadDir.path}/$fileName';
+      } else {
+        // Fallback: save to app cache / documents
+        destPath = '${source.parent.path}/$fileName';
+      }
+
+      await source.copy(destPath);
+
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.safeGreen,
+          content: Text('Saved successfully to Downloads ($fileName)'),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.alertRed,
+          content: Text('Failed to save media: $e'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _isSavingMedia = false);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final record = widget.record;
+    final bool hasLocalMedia = record.mediaPath != null &&
+        record.mediaPath!.isNotEmpty &&
+        File(record.mediaPath!).existsSync();
+
+    final bool mentionsAttachment = record.messageText != null &&
+        (record.messageText!.contains('.apk') ||
+            record.messageText!.contains('.pdf') ||
+            record.messageText!.contains('.zip') ||
+            record.messageText!.toLowerCase().contains('photo') ||
+            record.messageText!.toLowerCase().contains('document') ||
+            record.messageText!.toLowerCase().contains('attachment'));
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -37,8 +102,8 @@ class MessageDetailsScreen extends StatelessWidget {
                 isDestructive: true,
               );
               if (confirmed && context.mounted) {
-                if (onDelete != null) {
-                  await onDelete!(record.id);
+                if (widget.onDelete != null) {
+                  await widget.onDelete!(record.id);
                 }
                 if (context.mounted) {
                   Navigator.of(context).pop();
@@ -99,6 +164,45 @@ class MessageDetailsScreen extends StatelessWidget {
             ),
             const SizedBox(height: AppSpacing.md),
 
+            // Captured Media Preview (if available)
+            if (hasLocalMedia) ...[
+              _buildSection(
+                title: 'Captured Notification Image Preview',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ClipRRect(
+                      borderRadius: AppSpacing.borderRadiusSm,
+                      child: Image.file(
+                        File(record.mediaPath!),
+                        width: double.infinity,
+                        height: 200,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: _isSavingMedia
+                            ? null
+                            : () => _saveMediaToDownloads(record.mediaPath!),
+                        icon: _isSavingMedia
+                            ? const SizedBox(
+                                width: 14.0,
+                                height: 14.0,
+                                child: CircularProgressIndicator(strokeWidth: 2.0),
+                              )
+                            : const Icon(Icons.download, size: 16.0),
+                        label: Text(_isSavingMedia ? 'Saving...' : 'Save Image to Downloads'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+            ],
+
             // Message Content Card
             _buildSection(
               title: 'Captured Notification Content',
@@ -158,7 +262,7 @@ class MessageDetailsScreen extends StatelessWidget {
                         ? AppStrings.hiddenContentNotice
                         : (record.messageText ?? 'No message body available.'),
                     style: TextStyle(
-                      fontSize: 14.5,
+                      fontSize: 14.0,
                       color: record.isPreviewHidden ? AppColors.textSecondary : AppColors.textPrimary,
                       fontStyle: record.isPreviewHidden ? FontStyle.italic : FontStyle.normal,
                       height: 1.45,
@@ -168,6 +272,49 @@ class MessageDetailsScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: AppSpacing.md),
+
+            // Attachment or file inspection prompt if message mentions files
+            if (mentionsAttachment && !hasLocalMedia) ...[
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: AppSpacing.borderRadiusMd,
+                  border: Border.all(color: AppColors.border, width: 1.0),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Row(
+                      children: [
+                        Icon(Icons.attachment, size: 18.0, color: AppColors.primary),
+                        SizedBox(width: AppSpacing.xs),
+                        Text(
+                          'Attachment Reference Detected',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppColors.textPrimary),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    const Text(
+                      'This message references a file or document. Android sandboxing protects private messaging storage; you can inspect the file safely in SafeShare using the File Scanner.',
+                      style: TextStyle(fontSize: 12.5, color: AppColors.textSecondary, height: 1.35),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(builder: (_) => const AttachmentScannerScreen()),
+                        );
+                      },
+                      icon: const Icon(Icons.security, size: 16.0),
+                      label: const Text('Open in File Scanner'),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+            ],
 
             // Threat Indicators
             _buildSection(
@@ -272,10 +419,10 @@ class MessageDetailsScreen extends StatelessWidget {
             // Disclaimer Banner
             Container(
               padding: const EdgeInsets.all(AppSpacing.md),
-              decoration: BoxDecoration(
+              decoration: const BoxDecoration(
                 color: AppColors.neutralGrayBg,
                 borderRadius: AppSpacing.borderRadiusMd,
-                border: Border.all(color: AppColors.border, width: 1.0),
+                border: Border.fromBorderSide(BorderSide(color: AppColors.border, width: 1.0)),
               ),
               child: const Row(
                 crossAxisAlignment: CrossAxisAlignment.start,

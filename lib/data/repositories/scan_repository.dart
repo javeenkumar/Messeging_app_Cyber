@@ -67,11 +67,13 @@ class ScanRepository {
     return false;
   }
 
-  /// Fetches all scan records ordered chronologically descending.
+  /// Fetches scan records ordered by [sortOrder] with optional filters and pagination.
+  /// [sortOrder]: 'newest' (default), 'oldest', 'risk_desc'
   Future<List<ScanRecord>> getScanRecords({
     String? searchQuery,
     RiskCategory? categoryFilter,
     String? packageFilter,
+    String sortOrder = 'newest',
     int? limit,
     int? offset,
   }) async {
@@ -98,11 +100,18 @@ class ScanRepository {
 
     final whereString = whereClauses.isNotEmpty ? whereClauses.join(' AND ') : null;
 
+    // Map sort order to SQL ORDER BY clause
+    final orderBy = switch (sortOrder) {
+      'oldest' => 'receivedAt ASC',
+      'risk_desc' => 'riskScore DESC, receivedAt DESC',
+      _ => 'receivedAt DESC', // 'newest' is the default
+    };
+
     final results = await db.query(
       AppDatabase.tableScanRecords,
       where: whereString,
       whereArgs: whereArgs.isNotEmpty ? whereArgs : null,
-      orderBy: 'receivedAt DESC',
+      orderBy: orderBy,
       limit: limit,
       offset: offset,
     );

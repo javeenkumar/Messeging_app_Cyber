@@ -17,6 +17,7 @@ class ScanRecord {
   final String analysisSource; // 'local_rules', 'external_api', 'ml_classifier'
   final String explanation;
   final String? notificationKey; // For deduplication
+  final String? mediaPath; // Optional path to local preview image/file if exposed
 
   ScanRecord({
     required this.id,
@@ -34,6 +35,7 @@ class ScanRecord {
     required this.analysisSource,
     required this.explanation,
     this.notificationKey,
+    this.mediaPath,
   });
 
   DateTime get receivedDateTime => DateTime.fromMillisecondsSinceEpoch(receivedAt);
@@ -42,7 +44,11 @@ class ScanRecord {
   bool get isPreviewHidden =>
       messageText == null ||
       messageText!.trim().isEmpty ||
-      scanStatus == 'not_scanned' && (matchedIndicators.contains('Hidden notification preview') || matchedIndicators.contains('Empty notification content'));
+      (scanStatus == 'not_scanned' &&
+          (matchedIndicators.contains('Hidden notification preview') ||
+              matchedIndicators.contains('Empty notification content')));
+
+  bool get hasMedia => mediaPath != null && mediaPath!.isNotEmpty;
 
   Map<String, dynamic> toMap() {
     return {
@@ -61,6 +67,7 @@ class ScanRecord {
       'analysisSource': analysisSource,
       'explanation': explanation,
       'notificationKey': notificationKey,
+      'mediaPath': mediaPath,
     };
   }
 
@@ -91,6 +98,7 @@ class ScanRecord {
       analysisSource: map['analysisSource']?.toString() ?? 'local_rules',
       explanation: map['explanation']?.toString() ?? 'No configured indicators detected.',
       notificationKey: map['notificationKey']?.toString(),
+      mediaPath: map['mediaPath']?.toString(),
     );
   }
 
@@ -110,6 +118,7 @@ class ScanRecord {
     String? analysisSource,
     String? explanation,
     String? notificationKey,
+    String? mediaPath,
   }) {
     return ScanRecord(
       id: id ?? this.id,
@@ -127,6 +136,7 @@ class ScanRecord {
       analysisSource: analysisSource ?? this.analysisSource,
       explanation: explanation ?? this.explanation,
       notificationKey: notificationKey ?? this.notificationKey,
+      mediaPath: mediaPath ?? this.mediaPath,
     );
   }
 }

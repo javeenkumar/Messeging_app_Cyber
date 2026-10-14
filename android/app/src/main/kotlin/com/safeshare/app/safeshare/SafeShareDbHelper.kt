@@ -69,6 +69,7 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
 
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_scan_records_received ON $TABLE_SCAN_RECORDS (receivedAt DESC)")
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_scan_records_key ON $TABLE_SCAN_RECORDS (notificationKey)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_scan_records_category ON $TABLE_SCAN_RECORDS (resultCategory)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -119,8 +120,6 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
         isHiddenPreview: Boolean
     ): String {
         val db = writableDatabase
-        onCreate(db) // Ensure tables exist
-
         val id = UUID.randomUUID().toString()
         val values = ContentValues().apply {
             put("id", id)

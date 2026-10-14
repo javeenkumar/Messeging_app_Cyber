@@ -115,6 +115,26 @@ class SafeShareNotificationListener : NotificationListenerService() {
             return
         }
 
+        // 5. Extract picture preview if attached to notification
+        var previewPath: String? = null
+        try {
+            val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelable(Notification.EXTRA_PICTURE, android.graphics.Bitmap::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelable(Notification.EXTRA_PICTURE) as? android.graphics.Bitmap
+            }
+            if (bitmap != null) {
+                val previewFile = java.io.File(cacheDir, "notif_img_${System.currentTimeMillis()}.jpg")
+                java.io.FileOutputStream(previewFile).use { out ->
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                }
+                previewPath = previewFile.absolutePath
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "No notification image preview: ${e.message}")
+        }
+
         // Persist natively into shared SQLite database so events are never lost
         val recordId = dbHelper.insertNotification(
             sourceApp = sourceApp,
@@ -137,7 +157,8 @@ class SafeShareNotificationListener : NotificationListenerService() {
             "messageText" to messageText,
             "receivedAt" to receivedAt,
             "notificationKey" to notificationKey,
-            "isHiddenPreview" to isHiddenPreview
+            "isHiddenPreview" to isHiddenPreview,
+            "previewPath" to previewPath
         )
 
         mainHandler.post {

@@ -3,7 +3,7 @@ import 'package:sqflite/sqflite.dart';
 
 class AppDatabase {
   static const String databaseName = 'safeshare.db';
-  static const int databaseVersion = 1;
+  static const int databaseVersion = 3;
 
   static const String tableScanRecords = 'scan_records';
   static const String tableAttachmentRecords = 'attachment_records';
@@ -36,7 +36,22 @@ class AppDatabase {
         await _createTables(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
-        // Migration strategy for future versions
+        // v1 → v2: add resultCategory index for faster filter queries
+        if (oldVersion < 2) {
+          try {
+            await db.execute(
+              'CREATE INDEX IF NOT EXISTS idx_scan_records_category ON $tableScanRecords (resultCategory)',
+            );
+          } catch (_) {}
+        }
+        // v2 → v3: add mediaPath column
+        if (oldVersion < 3) {
+          try {
+            await db.execute(
+              'ALTER TABLE $tableScanRecords ADD COLUMN mediaPath TEXT',
+            );
+          } catch (_) {}
+        }
       },
     );
   }
@@ -59,7 +74,8 @@ class AppDatabase {
         scanStatus TEXT NOT NULL,
         analysisSource TEXT NOT NULL,
         explanation TEXT NOT NULL,
-        notificationKey TEXT
+        notificationKey TEXT,
+        mediaPath TEXT
       )
     ''');
 
@@ -94,6 +110,9 @@ class AppDatabase {
     );
     await db.execute(
       'CREATE INDEX IF NOT EXISTS idx_scan_records_key ON $tableScanRecords (notificationKey)',
+    );
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_scan_records_category ON $tableScanRecords (resultCategory)',
     );
   }
 
