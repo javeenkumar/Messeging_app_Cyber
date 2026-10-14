@@ -38,21 +38,22 @@ class NotificationProvider with ChangeNotifier {
 
   /// Initializes monitoring state, syncs records from database, and binds live listener.
   Future<void> initialize() async {
-    _isLoading = true;
-    notifyListeners();
+    try {
+      await checkPermissionStatus();
+      await syncPendingRecords();
+      await refreshRecentRecords();
 
-    await checkPermissionStatus();
-    await syncPendingRecords();
-    await refreshRecentRecords();
-
-    // Bind real-time stream if not already bound
-    _notificationSubscription?.cancel();
-    _notificationSubscription = _bridge.notificationStream.listen((event) async {
-      await _handleIncomingNotificationEvent(event);
-    });
-
-    _isLoading = false;
-    notifyListeners();
+      // Bind real-time stream if not already bound
+      _notificationSubscription?.cancel();
+      _notificationSubscription = _bridge.notificationStream.listen((event) async {
+        await _handleIncomingNotificationEvent(event);
+      });
+    } catch (e) {
+      debugPrint('NotificationProvider initialize error: $e');
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
   }
 
   /// Refreshes notification permission state from Android OS.

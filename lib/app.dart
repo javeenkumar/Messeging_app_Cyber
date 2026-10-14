@@ -15,10 +15,10 @@ class SafeShareApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => NotificationProvider()..initialize()),
+        ChangeNotifierProvider(create: (_) => NotificationProvider()),
         ChangeNotifierProvider(create: (_) => ScanHistoryProvider()),
-        ChangeNotifierProvider(create: (_) => AttachmentProvider()..loadAttachmentHistory()),
-        ChangeNotifierProvider(create: (_) => SettingsProvider()..loadSettings()),
+        ChangeNotifierProvider(create: (_) => AttachmentProvider()),
+        ChangeNotifierProvider(create: (_) => SettingsProvider()),
       ],
       child: MaterialApp(
         title: 'SafeShare',
@@ -30,8 +30,26 @@ class SafeShareApp extends StatelessWidget {
   }
 }
 
-class _AppRoot extends StatelessWidget {
+class _AppRoot extends StatefulWidget {
   const _AppRoot();
+
+  @override
+  State<_AppRoot> createState() => _AppRootState();
+}
+
+class _AppRootState extends State<_AppRoot> {
+  @override
+  void initState() {
+    super.initState();
+    // Safely initialize providers after the first frame completes to prevent build-time setState errors
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<SettingsProvider>().loadSettings();
+        context.read<NotificationProvider>().initialize();
+        context.read<AttachmentProvider>().loadAttachmentHistory();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

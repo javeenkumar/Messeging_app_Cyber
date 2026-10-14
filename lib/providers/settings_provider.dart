@@ -25,18 +25,19 @@ class SettingsProvider with ChangeNotifier {
   bool get isLoading => _isLoading;
 
   Future<void> loadSettings() async {
-    _isLoading = true;
-    notifyListeners();
+    try {
+      _isOnboardingCompleted = await _settingsRepository.isOnboardingCompleted();
+      _enabledPackages = await _settingsRepository.getEnabledPackages();
+      _remoteReputationEnabled = await _settingsRepository.isRemoteReputationEnabled();
 
-    _isOnboardingCompleted = await _settingsRepository.isOnboardingCompleted();
-    _enabledPackages = await _settingsRepository.getEnabledPackages();
-    _remoteReputationEnabled = await _settingsRepository.isRemoteReputationEnabled();
-
-    final metrics = await _scanRepository.getScanMetrics();
-    _totalStoredRecords = metrics['total'] ?? 0;
-
-    _isLoading = false;
-    notifyListeners();
+      final metrics = await _scanRepository.getScanMetrics();
+      _totalStoredRecords = metrics['total'] ?? 0;
+    } catch (e) {
+      debugPrint('SettingsProvider load error: $e');
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
   }
 
   Future<void> completeOnboarding() async {
