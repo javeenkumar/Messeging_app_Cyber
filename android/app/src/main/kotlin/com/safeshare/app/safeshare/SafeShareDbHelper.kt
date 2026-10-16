@@ -15,7 +15,7 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
     context,
     "safeshare.db",
     null,
-    1
+    3
 ) {
     companion object {
         const val TABLE_SCAN_RECORDS = "scan_records"
@@ -40,7 +40,8 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
                 scanStatus TEXT NOT NULL,
                 analysisSource TEXT NOT NULL,
                 explanation TEXT NOT NULL,
-                notificationKey TEXT
+                notificationKey TEXT,
+                mediaPath TEXT
             )
         """.trimIndent())
 
@@ -73,31 +74,40 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Upgrade migrations if needed
+        if (oldVersion < 2) {
+            try {
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_scan_records_category ON $TABLE_SCAN_RECORDS (resultCategory)")
+            } catch (_: Exception) {}
+        }
+        if (oldVersion < 3) {
+            try {
+                db.execSQL("ALTER TABLE $TABLE_SCAN_RECORDS ADD COLUMN mediaPath TEXT")
+            } catch (_: Exception) {}
+        }
     }
 
     /**
-     * Checks if this notification is a duplicate within a time window (15 seconds)
-     * or has identical notificationKey.
+     * Checks if this notification is an exact duplicate received within a tight 5-second window.
+     * Note: We do NOT filter solely by notificationKey, because WhatsApp reuses the same
+     * notificationKey for all incoming messages from the same sender or conversation.
      */
-    fun isDuplicate(notificationKey: String?, packageName: String, messageText: String?, receivedAt: Long): Boolean {
+    fun isDuplicate(packageName: String, messageText: String?, receivedAt: Long): Boolean {
         val db = readableDatabase
+        val window = 5000L // 5 seconds threshold for exact repeated broadcasts
 
-        if (!notificationKey.isNullOrEmpty()) {
+        if (!messageText.isNullOrEmpty()) {
             val cursor = db.rawQuery(
-                "SELECT id FROM $TABLE_SCAN_RECORDS WHERE notificationKey = ? LIMIT 1",
-                arrayOf(notificationKey)
+                "SELECT id FROM $TABLE_SCAN_RECORDS WHERE packageName = ? AND messageText = ? AND receivedAt >= ? AND receivedAt <= ? LIMIT 1",
+                arrayOf(packageName, messageText, (receivedAt - window).toString(), (receivedAt + window).toString())
             )
             val exists = cursor.count > 0
             cursor.close()
             if (exists) return true
-        }
-
-        if (!messageText.isNullOrEmpty()) {
-            val window = 15000L
+        } else {
+            // For empty or hidden previews, avoid recording multiple hidden placeholders within 5 seconds
             val cursor = db.rawQuery(
-                "SELECT id FROM $TABLE_SCAN_RECORDS WHERE packageName = ? AND messageText = ? AND receivedAt >= ? AND receivedAt <= ? LIMIT 1",
-                arrayOf(packageName, messageText, (receivedAt - window).toString(), (receivedAt + window).toString())
+                "SELECT id FROM $TABLE_SCAN_RECORDS WHERE packageName = ? AND (messageText IS NULL OR messageText = '') AND receivedAt >= ? AND receivedAt <= ? LIMIT 1",
+                arrayOf(packageName, (receivedAt - window).toString(), (receivedAt + window).toString())
             )
             val exists = cursor.count > 0
             cursor.close()
@@ -117,7 +127,8 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
         messageText: String?,
         receivedAt: Long,
         notificationKey: String?,
-        isHiddenPreview: Boolean
+        isHiddenPreview: Boolean,
+        mediaPath: String? = null
     ): String {
         val db = writableDatabase
         val id = UUID.randomUUID().toString()
@@ -130,6 +141,7 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
             put("receivedAt", receivedAt)
             put("scannedAt", System.currentTimeMillis())
             put("notificationKey", notificationKey)
+            put("mediaPath", mediaPath)
             put("detectedUrls", "[]")
 
             if (isHiddenPreview || messageText.isNullOrBlank()) {
@@ -145,7 +157,7 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
                 put("matchedIndicators", "[]")
                 put("scanStatus", "pending")
                 put("analysisSource", "local_rules")
-                put("explanation", "Captured in background. Pending threat analysis.")
+                put("explanation", "Captured automatically. Pending local threat analysis.")
             }
         }
 

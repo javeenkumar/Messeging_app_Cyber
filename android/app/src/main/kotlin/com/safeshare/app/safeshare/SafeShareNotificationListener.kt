@@ -2,12 +2,16 @@ package com.safeshare.app.safeshare
 
 import android.app.Notification
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import java.io.File
+import java.io.FileOutputStream
 
 class SafeShareNotificationListener : NotificationListenerService() {
 
@@ -25,7 +29,11 @@ class SafeShareNotificationListener : NotificationListenerService() {
             "com.android.mms" to "Messages (SMS)",
             "com.samsung.android.messaging" to "Samsung Messages",
             "org.telegram.messenger" to "Telegram",
-            "org.thoughtcrime.securesms" to "Signal"
+            "org.thoughtcrime.securesms" to "Signal",
+            "com.facebook.orca" to "Messenger",
+            "com.instagram.android" to "Instagram Direct",
+            "com.viber.voip" to "Viber",
+            "com.discord" to "Discord"
         )
     }
 
@@ -35,32 +43,54 @@ class SafeShareNotificationListener : NotificationListenerService() {
     override fun onCreate() {
         super.onCreate()
         dbHelper = SafeShareDbHelper(applicationContext)
-        Log.i(TAG, "SafeShareNotificationListener created and ready.")
+        Log.i(TAG, "SafeShareNotificationListener initialized.")
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        Log.i(TAG, "SafeShareNotificationListener connected! Scanning current active notifications...")
+        try {
+            val active = activeNotifications
+            if (active != null) {
+                for (sbn in active) {
+                    processNotification(sbn)
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error fetching active notifications on connect: ${e.message}")
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         super.onNotificationPosted(sbn)
         if (sbn == null) return
+        processNotification(sbn)
+    }
 
+    private fun processNotification(sbn: StatusBarNotification) {
         val packageName = sbn.packageName ?: return
-        val sourceApp = SUPPORTED_PACKAGES[packageName]
 
-        // Only process notifications from supported messaging applications
+        // Resolve source app with flexible matching for Samsung Dual Messenger / clones
+        var sourceApp = SUPPORTED_PACKAGES[packageName]
         if (sourceApp == null) {
-            return
+            if (packageName.contains("whatsapp", ignoreCase = true)) {
+                sourceApp = "WhatsApp"
+            } else if (packageName.contains("messaging", ignoreCase = true) || packageName.contains("mms", ignoreCase = true)) {
+                sourceApp = "Messages"
+            } else if (packageName.contains("telegram", ignoreCase = true)) {
+                sourceApp = "Telegram"
+            } else {
+                return
+            }
         }
 
         val notification = sbn.notification ?: return
         val extras = notification.extras ?: return
 
-        // Ignore group summary notifications that do not hold distinct message bodies
-        val isGroupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
-
-        // Extract title (Sender name or Group title)
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        // Extract title (Sender name or Conversation title)
+        var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
             ?: extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
 
-        // Extract message text with support for different messaging formats
         var messageText: String? = null
 
         // 1. Check big text
@@ -77,15 +107,49 @@ class SafeShareNotificationListener : NotificationListenerService() {
             }
         }
 
-        // 3. Fall back to text lines if multi-line messages
+        // 3. Check Android MessagingStyle (EXTRA_MESSAGES) - Crucial for WhatsApp & Telegram
         if (messageText.isNullOrBlank()) {
-            val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-            if (textLines != null && textLines.isNotEmpty()) {
-                messageText = textLines.filterNotNull().joinToString("\n") { it.toString() }
+            val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                ?: extras.getParcelableArray("android.messages")
+            if (messages != null && messages.isNotEmpty()) {
+                for (i in messages.indices.reversed()) {
+                    val msgBundle = messages[i] as? Bundle
+                    if (msgBundle != null) {
+                        val text = msgBundle.getCharSequence("text")?.toString()
+                        if (!text.isNullOrBlank()) {
+                            messageText = text
+                            val senderName = msgBundle.getCharSequence("sender")?.toString()
+                            if (!senderName.isNullOrBlank()) {
+                                title = senderName
+                            }
+                            break
+                        }
+                    }
+                }
             }
         }
 
-        // 4. Handle hidden preview patterns
+        // 4. Fall back to text lines if multi-line message summary
+        if (messageText.isNullOrBlank()) {
+            val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            if (textLines != null && textLines.isNotEmpty()) {
+                messageText = textLines.filterNotNull().lastOrNull()?.toString()
+                    ?: textLines.filterNotNull().joinToString("\n") { it.toString() }
+            }
+        }
+
+        // 5. Fall back to subtext or info text (e.g. "Photo", "Video", "Document")
+        if (messageText.isNullOrBlank()) {
+            val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
+            val infoText = extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()
+            if (!subText.isNullOrBlank()) {
+                messageText = subText
+            } else if (!infoText.isNullOrBlank()) {
+                messageText = infoText
+            }
+        }
+
+        // 6. Handle hidden preview patterns
         var isHiddenPreview = false
         if (messageText.isNullOrBlank()) {
             isHiddenPreview = true
@@ -101,33 +165,34 @@ class SafeShareNotificationListener : NotificationListenerService() {
             }
         }
 
+        val isGroupSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
         if (isGroupSummary && isHiddenPreview) {
-            // Group summaries with no distinct content are safe to ignore
+            // Empty summary notification with no body content
             return
         }
 
         val notificationKey = sbn.key
         val receivedAt = sbn.postTime.takeIf { it > 0 } ?: System.currentTimeMillis()
 
-        // Deduplication: prevent repeated saves from system broadcast spikes
-        if (dbHelper.isDuplicate(notificationKey, packageName, messageText, receivedAt)) {
+        // Deduplication: prevent repeated saves of exact same message within 5s
+        if (dbHelper.isDuplicate(packageName, messageText, receivedAt)) {
             Log.d(TAG, "Deduplicated repeated notification from $packageName")
             return
         }
 
-        // 5. Extract picture preview if attached to notification
+        // 7. Extract picture preview if attached to notification
         var previewPath: String? = null
         try {
             val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                extras.getParcelable(Notification.EXTRA_PICTURE, android.graphics.Bitmap::class.java)
+                extras.getParcelable(Notification.EXTRA_PICTURE, Bitmap::class.java)
             } else {
                 @Suppress("DEPRECATION")
-                extras.getParcelable(Notification.EXTRA_PICTURE) as? android.graphics.Bitmap
+                extras.getParcelable(Notification.EXTRA_PICTURE) as? Bitmap
             }
             if (bitmap != null) {
-                val previewFile = java.io.File(cacheDir, "notif_img_${System.currentTimeMillis()}.jpg")
-                java.io.FileOutputStream(previewFile).use { out ->
-                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, out)
+                val previewFile = File(cacheDir, "notif_img_${System.currentTimeMillis()}.jpg")
+                FileOutputStream(previewFile).use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out)
                 }
                 previewPath = previewFile.absolutePath
             }
@@ -143,10 +208,11 @@ class SafeShareNotificationListener : NotificationListenerService() {
             messageText = messageText,
             receivedAt = receivedAt,
             notificationKey = notificationKey,
-            isHiddenPreview = isHiddenPreview
+            isHiddenPreview = isHiddenPreview,
+            mediaPath = previewPath
         )
 
-        Log.i(TAG, "Captured notification from $sourceApp (id: $recordId, hidden: $isHiddenPreview)")
+        Log.i(TAG, "Successfully captured notification from $sourceApp (id: $recordId, text: $messageText)")
 
         // If Flutter UI is active, broadcast live event
         val eventMap = mapOf(

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import androidx.core.app.NotificationManagerCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -29,7 +30,16 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "isNotificationAccessGranted" -> {
-                    result.success(isNotificationListenerEnabled())
+                    val isGranted = isNotificationListenerEnabled()
+                    if (isGranted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        try {
+                            val cn = ComponentName(applicationContext, SafeShareNotificationListener::class.java)
+                            NotificationListenerService.requestRebind(cn)
+                        } catch (e: Exception) {
+                            android.util.Log.d("MainActivity", "requestRebind notice: ${e.message}")
+                        }
+                    }
+                    result.success(isGranted)
                 }
                 "openNotificationAccessSettings" -> {
                     openNotificationListenerSettings()
@@ -162,7 +172,7 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
-        return false
+        return NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
     }
 
     private fun openNotificationListenerSettings() {

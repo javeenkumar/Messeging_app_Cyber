@@ -33,26 +33,15 @@ class ScanRepository {
     );
   }
 
-  /// Checks if a duplicate notification exists within a recent time threshold (e.g. 15 seconds)
-  /// or matching identical notificationKey.
+  /// Checks if an exact duplicate notification exists within a recent time threshold (5 seconds).
   Future<bool> isDuplicateNotification({
     String? notificationKey,
     required String packageName,
     String? messageText,
     required int receivedAt,
-    int thresholdMs = 15000,
+    int thresholdMs = 5000,
   }) async {
     final db = await _db;
-
-    if (notificationKey != null && notificationKey.isNotEmpty) {
-      final keyMatches = await db.query(
-        AppDatabase.tableScanRecords,
-        where: 'notificationKey = ?',
-        whereArgs: [notificationKey],
-        limit: 1,
-      );
-      if (keyMatches.isNotEmpty) return true;
-    }
 
     if (messageText != null && messageText.isNotEmpty) {
       final textMatches = await db.query(
@@ -62,6 +51,14 @@ class ScanRepository {
         limit: 1,
       );
       if (textMatches.isNotEmpty) return true;
+    } else {
+      final emptyMatches = await db.query(
+        AppDatabase.tableScanRecords,
+        where: 'packageName = ? AND (messageText IS NULL OR messageText = "") AND receivedAt >= ? AND receivedAt <= ?',
+        whereArgs: [packageName, receivedAt - thresholdMs, receivedAt + thresholdMs],
+        limit: 1,
+      );
+      if (emptyMatches.isNotEmpty) return true;
     }
 
     return false;

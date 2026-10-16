@@ -4,7 +4,7 @@ class AppStrings {
 
   static const String appName = 'SafeShare';
   static const String appTagline = 'AI-Powered Message Scam Detection';
-  static const String projectVersion = '1.0.2 (Production Release)';
+  static const String projectVersion = '1.0.3 (Production Release)';
 
   // Result Labels (Strictly following specification Section 5)
   static const String labelSuspicious = 'Suspicious';
