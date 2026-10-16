@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import '../data/models/attachment_record.dart';
@@ -13,8 +14,8 @@ class AttachmentScanner {
 
   AttachmentScanner({this.remoteProvider});
 
-  // Maximum safe file size for local inspection: 50 MB
-  static const int maxFileSize = 50 * 1024 * 1024;
+  // Maximum safe file size for local inspection: 250 MB (supports full-sized APKs, videos, docs)
+  static const int maxFileSize = 250 * 1024 * 1024;
 
   // High-risk executable extensions
   static const Set<String> _executableExtensions = {
@@ -39,7 +40,7 @@ class AttachmentScanner {
     'application/x-bat',
   };
 
-  /// Analyzes a selected or shared file safely.
+  /// Analyzes a selected or shared file safely without loading entire large files into RAM.
   Future<AttachmentRecord> scanFile(File file) async {
     final fileName = p.basename(file.path);
     final extension = p.extension(file.path).toLowerCase().replaceAll('.', '');
@@ -71,7 +72,9 @@ class AttachmentScanner {
         scanStatus: 'not_scanned',
         resultCategory: RiskCategory.notScanned,
         riskScore: 0,
-        findings: ['File exceeds the maximum safe local inspection limit of 50 MB.'],
+        findings: [
+          'File exceeds the safe mobile inspection limit of 250 MB (${(fileSize / (1024 * 1024)).toStringAsFixed(1)} MB).'
+        ],
         scannedAt: DateTime.now().millisecondsSinceEpoch,
       );
     }
@@ -80,12 +83,23 @@ class AttachmentScanner {
       final findings = <String>[];
       int score = 0;
 
-      // 1. Calculate SHA-256 checksum for audit and reputation lookups
-      final bytes = await file.readAsBytes();
-      final sha256Hash = sha256.convert(bytes).toString();
+      // 1. Calculate SHA-256 checksum using streaming to prevent mobile out-of-memory crashes
+      final digest = await sha256.bind(file.openRead()).single;
+      final sha256Hash = digest.toString();
 
-      // 2. Magic byte / File signature inspection
-      final detectedMagicType = _inspectMagicBytes(bytes);
+      // 2. Read only the first 4KB for magic byte / file signature inspection
+      List<int> headerBytes = [];
+      try {
+        final sampleLength = min(fileSize, 4096);
+        final stream = file.openRead(0, sampleLength);
+        await for (final chunk in stream) {
+          headerBytes.addAll(chunk);
+          if (headerBytes.length >= sampleLength) break;
+        }
+      } catch (_) {
+        headerBytes = await file.readAsBytes();
+      }
+      final detectedMagicType = _inspectMagicBytes(headerBytes);
 
       // 3. Double extension check (e.g. "invoice.pdf.apk" or "photo.jpg.exe")
       final nameLower = fileName.toLowerCase();
