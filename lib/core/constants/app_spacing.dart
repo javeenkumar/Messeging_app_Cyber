@@ -13,16 +13,21 @@ class AppSpacing {
   static const double xl = 32.0;
 
   // Screen horizontal padding
-  static const double screenHorizontal = 20.0;
+  static const double screenHorizontal = 16.0;
   static const double screenVertical = 16.0;
 
-  // Corner radii: small 8-12px as required by design specification
-  static const double radiusXs = 6.0;
+  // Corner radii: Defense-Grade White system
+  static const double radiusXs = 4.0;
   static const double radiusSm = 8.0;
-  static const double radiusMd = 10.0;
-  static const double radiusLg = 12.0;
+  static const double radiusMd = 12.0;
+  static const double radiusLg = 14.0;
+  static const double radiusXl = 16.0;
+  static const double radiusPill = 999.0;
 
+  static const BorderRadius borderRadiusXs = BorderRadius.all(Radius.circular(radiusXs));
   static const BorderRadius borderRadiusSm = BorderRadius.all(Radius.circular(radiusSm));
   static const BorderRadius borderRadiusMd = BorderRadius.all(Radius.circular(radiusMd));
   static const BorderRadius borderRadiusLg = BorderRadius.all(Radius.circular(radiusLg));
+  static const BorderRadius borderRadiusXl = BorderRadius.all(Radius.circular(radiusXl));
+  static const BorderRadius borderRadiusPill = BorderRadius.all(Radius.circular(radiusPill));
 }

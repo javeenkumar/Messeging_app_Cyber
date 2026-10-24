@@ -21,6 +21,15 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
         const val TABLE_SCAN_RECORDS = "scan_records"
         const val TABLE_ATTACHMENT_RECORDS = "attachment_records"
         const val TABLE_APP_SETTINGS = "app_settings"
+        private val lock = Any()
+    }
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        try {
+            db.enableWriteAheadLogging()
+        } catch (_: Exception) {
+        }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -92,29 +101,30 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
      * notificationKey for all incoming messages from the same sender or conversation.
      */
     fun isDuplicate(packageName: String, messageText: String?, receivedAt: Long): Boolean {
-        val db = readableDatabase
-        val window = 5000L // 5 seconds threshold for exact repeated broadcasts
+        synchronized(lock) {
+            val db = readableDatabase
+            val window = 5000L
 
-        if (!messageText.isNullOrEmpty()) {
-            val cursor = db.rawQuery(
-                "SELECT id FROM $TABLE_SCAN_RECORDS WHERE packageName = ? AND messageText = ? AND receivedAt >= ? AND receivedAt <= ? LIMIT 1",
-                arrayOf(packageName, messageText, (receivedAt - window).toString(), (receivedAt + window).toString())
-            )
-            val exists = cursor.count > 0
-            cursor.close()
-            if (exists) return true
-        } else {
-            // For empty or hidden previews, avoid recording multiple hidden placeholders within 5 seconds
-            val cursor = db.rawQuery(
-                "SELECT id FROM $TABLE_SCAN_RECORDS WHERE packageName = ? AND (messageText IS NULL OR messageText = '') AND receivedAt >= ? AND receivedAt <= ? LIMIT 1",
-                arrayOf(packageName, (receivedAt - window).toString(), (receivedAt + window).toString())
-            )
-            val exists = cursor.count > 0
-            cursor.close()
-            if (exists) return true
+            if (!messageText.isNullOrEmpty()) {
+                val cursor = db.rawQuery(
+                    "SELECT id FROM $TABLE_SCAN_RECORDS WHERE packageName = ? AND messageText = ? AND receivedAt >= ? AND receivedAt <= ? LIMIT 1",
+                    arrayOf(packageName, messageText, (receivedAt - window).toString(), (receivedAt + window).toString())
+                )
+                val exists = cursor.count > 0
+                cursor.close()
+                if (exists) return true
+            } else {
+                val cursor = db.rawQuery(
+                    "SELECT id FROM $TABLE_SCAN_RECORDS WHERE packageName = ? AND (messageText IS NULL OR messageText = '') AND receivedAt >= ? AND receivedAt <= ? LIMIT 1",
+                    arrayOf(packageName, (receivedAt - window).toString(), (receivedAt + window).toString())
+                )
+                val exists = cursor.count > 0
+                cursor.close()
+                if (exists) return true
+            }
+
+            return false
         }
-
-        return false
     }
 
     /**
@@ -130,38 +140,65 @@ class SafeShareDbHelper(context: Context) : SQLiteOpenHelper(
         isHiddenPreview: Boolean,
         mediaPath: String? = null
     ): String {
-        val db = writableDatabase
-        val id = UUID.randomUUID().toString()
-        val values = ContentValues().apply {
-            put("id", id)
-            put("sourceApp", sourceApp)
-            put("packageName", packageName)
-            put("senderLabel", senderLabel)
-            put("messageText", messageText)
-            put("receivedAt", receivedAt)
-            put("scannedAt", System.currentTimeMillis())
-            put("notificationKey", notificationKey)
-            put("mediaPath", mediaPath)
-            put("detectedUrls", "[]")
+        synchronized(lock) {
+            val db = writableDatabase
+            val id = UUID.randomUUID().toString()
+            val values = ContentValues().apply {
+                put("id", id)
+                put("sourceApp", sourceApp)
+                put("packageName", packageName)
+                put("senderLabel", senderLabel)
+                put("messageText", messageText)
+                put("receivedAt", receivedAt)
+                put("scannedAt", System.currentTimeMillis())
+                put("notificationKey", notificationKey)
+                put("mediaPath", mediaPath)
+                put("detectedUrls", "[]")
 
-            if (isHiddenPreview || messageText.isNullOrBlank()) {
-                put("resultCategory", "notScanned")
-                put("riskScore", 0)
-                put("matchedIndicators", "[\"Hidden notification preview\"]")
-                put("scanStatus", "not_scanned")
-                put("analysisSource", "local_rules")
-                put("explanation", "Notification preview is hidden or empty. Android exposed no message text.")
-            } else {
-                put("resultCategory", "notScanned")
-                put("riskScore", 0)
-                put("matchedIndicators", "[]")
-                put("scanStatus", "pending")
-                put("analysisSource", "local_rules")
-                put("explanation", "Captured automatically. Pending local threat analysis.")
+                if (isHiddenPreview || messageText.isNullOrBlank()) {
+                    put("resultCategory", "notScanned")
+                    put("riskScore", 0)
+                    put("matchedIndicators", "[\"Hidden notification preview\"]")
+                    put("scanStatus", "not_scanned")
+                    put("analysisSource", "local_rules")
+                    put("explanation", "Notification preview is hidden or empty. Android exposed no message text.")
+                } else {
+                    put("resultCategory", "notScanned")
+                    put("riskScore", 0)
+                    put("matchedIndicators", "[]")
+                    put("scanStatus", "pending")
+                    put("analysisSource", "local_rules")
+                    put("explanation", "Captured automatically. Pending local threat analysis.")
+                }
+            }
+
+            db.insertWithOnConflict(TABLE_SCAN_RECORDS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+            return id
+        }
+    }
+
+    fun updateMediaPath(recordId: String, mediaPath: String) {
+        synchronized(lock) {
+            val db = writableDatabase
+            val values = ContentValues().apply {
+                put("mediaPath", mediaPath)
+            }
+            db.update(TABLE_SCAN_RECORDS, values, "id = ?", arrayOf(recordId))
+        }
+    }
+
+    fun getMediaPath(recordId: String): String? {
+        synchronized(lock) {
+            val db = readableDatabase
+            val cursor = db.rawQuery(
+                "SELECT mediaPath FROM $TABLE_SCAN_RECORDS WHERE id = ? LIMIT 1",
+                arrayOf(recordId)
+            )
+            return try {
+                if (cursor.moveToFirst()) cursor.getString(0) else null
+            } finally {
+                cursor.close()
             }
         }
-
-        db.insertWithOnConflict(TABLE_SCAN_RECORDS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
-        return id
     }
 }

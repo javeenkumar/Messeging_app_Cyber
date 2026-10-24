@@ -16,6 +16,7 @@ class ScanHistoryProvider with ChangeNotifier {
 
   String _searchQuery = '';
   RiskCategory? _selectedCategory;
+  List<RiskCategory>? _selectedCategoryFilters;
   String? _selectedPackage;
   String _sortOrder = 'newest'; // 'newest', 'oldest', 'risk_desc'
 
@@ -29,10 +30,14 @@ class ScanHistoryProvider with ChangeNotifier {
   bool get hasMore => _hasMore;
   String get searchQuery => _searchQuery;
   RiskCategory? get selectedCategory => _selectedCategory;
+  List<RiskCategory>? get selectedCategoryFilters => _selectedCategoryFilters;
   String? get selectedPackage => _selectedPackage;
   String get sortOrder => _sortOrder;
   bool get hasActiveFilter =>
-      _selectedCategory != null || _selectedPackage != null || _sortOrder != 'newest';
+      _selectedCategory != null ||
+      _selectedCategoryFilters != null ||
+      _selectedPackage != null ||
+      _sortOrder != 'newest';
 
   /// Loads the first page of results (resets pagination).
   Future<void> loadRecords() async {
@@ -45,6 +50,7 @@ class ScanHistoryProvider with ChangeNotifier {
       final results = await _scanRepository.getScanRecords(
         searchQuery: _searchQuery.isEmpty ? null : _searchQuery,
         categoryFilter: _selectedCategory,
+        categoryFilters: _selectedCategoryFilters,
         packageFilter: _selectedPackage,
         sortOrder: _sortOrder,
         limit: _pageSize,
@@ -71,6 +77,7 @@ class ScanHistoryProvider with ChangeNotifier {
       final results = await _scanRepository.getScanRecords(
         searchQuery: _searchQuery.isEmpty ? null : _searchQuery,
         categoryFilter: _selectedCategory,
+        categoryFilters: _selectedCategoryFilters,
         packageFilter: _selectedPackage,
         sortOrder: _sortOrder,
         limit: _pageSize,
@@ -96,6 +103,13 @@ class ScanHistoryProvider with ChangeNotifier {
 
   void setCategoryFilter(RiskCategory? category) {
     _selectedCategory = category;
+    _selectedCategoryFilters = null;
+    loadRecords();
+  }
+
+  void setCategoryFilters(List<RiskCategory>? categories) {
+    _selectedCategoryFilters = categories;
+    _selectedCategory = null;
     loadRecords();
   }
 
@@ -112,6 +126,7 @@ class ScanHistoryProvider with ChangeNotifier {
   void resetFilters() {
     _searchQuery = '';
     _selectedCategory = null;
+    _selectedCategoryFilters = null;
     _selectedPackage = null;
     _sortOrder = 'newest';
     _debounceTimer?.cancel();

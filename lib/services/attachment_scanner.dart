@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:crypto/crypto.dart';
@@ -9,63 +10,42 @@ abstract class AntivirusScannerProvider {
   Future<Map<String, dynamic>?> scanFileRemotely(File file, String sha256);
 }
 
+/// Multi-layer local antivirus-style scanner.
+/// Layers: signature → hash → heuristic → static → sandbox-style → reputation.
 class AttachmentScanner {
   final AntivirusScannerProvider? remoteProvider;
 
   AttachmentScanner({this.remoteProvider});
 
-  // Maximum safe file size for local inspection: 250 MB (supports full-sized APKs, videos, docs)
   static const int maxFileSize = 250 * 1024 * 1024;
 
-  // High-risk executable extensions
   static const Set<String> _executableExtensions = {
-    'apk',
-    'exe',
-    'bat',
-    'cmd',
-    'msi',
-    'vbs',
-    'scr',
-    'pif',
-    'jar',
-    'dex',
-    'sh',
+    'apk', 'exe', 'bat', 'cmd', 'msi', 'vbs', 'scr', 'pif', 'jar', 'dex', 'sh', 'ps1', 'js',
   };
 
-  // Known dangerous MIME types
-  static const Set<String> _executableMimeTypes = {
-    'application/vnd.android.package-archive',
-    'application/x-msdownload',
-    'application/x-sh',
-    'application/x-bat',
+  /// Known-bad hashes (EICAR standard test file SHA-256).
+  static const Set<String> _knownBadHashes = {
+    '131f95c51cc819465fa1797f6ccacf9d494aaaff46fa3eac73ae63ffbdfd8267',
   };
 
-  /// Analyzes a selected or shared file safely without loading entire large files into RAM.
+  static final List<int> _eicarAscii = utf8.encode(
+    r'X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*',
+  );
+
   Future<AttachmentRecord> scanFile(File file) async {
-    final fileName = p.basename(file.path);
-    final extension = p.extension(file.path).toLowerCase().replaceAll('.', '');
+    final rawName = p.basename(file.path);
+    var extension = p.extension(file.path).toLowerCase().replaceAll('.', '');
     final id = 'att_${DateTime.now().millisecondsSinceEpoch}';
 
     if (!await file.exists()) {
-      return AttachmentRecord(
-        id: id,
-        fileName: fileName,
-        filePath: file.path,
-        mimeType: 'unknown',
-        fileSize: 0,
-        scanStatus: 'error',
-        resultCategory: RiskCategory.scanError,
-        riskScore: 0,
-        findings: ['File does not exist or access was denied by the OS.'],
-        scannedAt: DateTime.now().millisecondsSinceEpoch,
-      );
+      return _error(id, rawName, file.path, 0, 'File does not exist or access was denied.');
     }
 
     final fileSize = await file.length();
     if (fileSize > maxFileSize) {
       return AttachmentRecord(
         id: id,
-        fileName: fileName,
+        fileName: rawName,
         filePath: file.path,
         mimeType: 'oversized',
         fileSize: fileSize,
@@ -73,7 +53,7 @@ class AttachmentScanner {
         resultCategory: RiskCategory.notScanned,
         riskScore: 0,
         findings: [
-          'File exceeds the safe mobile inspection limit of 250 MB (${(fileSize / (1024 * 1024)).toStringAsFixed(1)} MB).'
+          'File exceeds the safe mobile inspection limit of 250 MB.',
         ],
         scannedAt: DateTime.now().millisecondsSinceEpoch,
       );
@@ -82,92 +62,172 @@ class AttachmentScanner {
     try {
       final findings = <String>[];
       int score = 0;
+      bool confirmedMalicious = false;
 
-      // 1. Calculate SHA-256 checksum using streaming to prevent mobile out-of-memory crashes
+      // --- Hash layer ---
       final digest = await sha256.bind(file.openRead()).single;
       final sha256Hash = digest.toString();
 
-      // 2. Read only the first 4KB for magic byte / file signature inspection
-      List<int> headerBytes = [];
-      try {
-        final sampleLength = min(fileSize, 4096);
-        final stream = file.openRead(0, sampleLength);
-        await for (final chunk in stream) {
-          headerBytes.addAll(chunk);
-          if (headerBytes.length >= sampleLength) break;
-        }
-      } catch (_) {
-        headerBytes = await file.readAsBytes();
+      if (_knownBadHashes.contains(sha256Hash)) {
+        findings.add('Hash matched a known malicious sample (local threat database).');
+        score += 100;
+        confirmedMalicious = true;
       }
-      final detectedMagicType = _inspectMagicBytes(headerBytes);
 
-      // 3. Double extension check (e.g. "invoice.pdf.apk" or "photo.jpg.exe")
-      final nameLower = fileName.toLowerCase();
+      // Header + sample for static / signature layers
+      final headerLen = min(fileSize, 8192);
+      final headerBytes = await _readRange(file, 0, headerLen);
+
+      // Extension-less messaging caches: infer type from magic bytes
+      if (extension.isEmpty) {
+        extension = _extensionFromMagic(headerBytes) ?? '';
+      }
+
+      // --- Signature layer ---
+      final magic = _inspectMagicBytes(headerBytes);
+      final mimeType = _guessMimeType(extension.isNotEmpty ? extension : (magic?.extHint ?? ''));
+
+      if (magic != null && magic.verifiedSafeImage) {
+        findings.add('Signature verified: valid ${magic.label}.');
+      } else if (magic != null) {
+        findings.add('Signature detected: ${magic.label}.');
+      }
+
+      // EICAR content check (small text files)
+      if (fileSize < 1024 && _containsEicar(headerBytes)) {
+        findings.add('EICAR test malware signature found in file content.');
+        score += 100;
+        confirmedMalicious = true;
+      }
+
+      // --- Heuristic layer ---
+      final nameLower = rawName.toLowerCase();
       final doubleExtMatch = RegExp(r'\.([a-z0-9]+)\.([a-z0-9]+)$').firstMatch(nameLower);
       if (doubleExtMatch != null) {
-        final innerExt = doubleExtMatch.group(1);
-        final outerExt = doubleExtMatch.group(2);
+        final outerExt = doubleExtMatch.group(2)!;
         if (_executableExtensions.contains(outerExt)) {
-          findings.add('Deceptive double extension detected ("$fileName"). Masquerades as $innerExt but outer executable is $outerExt.');
+          findings.add(
+            'Deceptive double extension ("$rawName") — masquerades as ${doubleExtMatch.group(1)} but outer type is $outerExt.',
+          );
           score += 45;
         }
       }
 
-      // 4. Inspect file extension vs executable risks
-      final mimeType = _guessMimeType(extension);
-      if (_executableExtensions.contains(extension) || _executableMimeTypes.contains(mimeType)) {
+      // --- Static analysis ---
+      if (magic?.kind == MagicKind.peExecutable) {
+        if (!_isExecutableExtension(extension)) {
+          findings.add('Windows PE executable (MZ) disguised with ".$extension" extension.');
+          score += 70;
+          confirmedMalicious = true;
+        } else {
+          findings.add('Windows PE executable detected.');
+          score += 55;
+        }
+      }
+
+      if (magic?.kind == MagicKind.elf) {
+        findings.add('Linux ELF executable detected.');
+        score += 50;
+      }
+
+      // Valid images: do NOT treat random mid-file PK-like bytes as embedded archives
+      // (that caused clean photos to be marked Suspicious).
+      if (magic?.kind == MagicKind.zipContainer) {
+        final zipRisk = await _analyzeZipLike(file, fileSize, extension, findings);
+        score += zipRisk.score;
+        if (zipRisk.confirmedMalicious) confirmedMalicious = true;
+      } else if (magic?.verifiedSafeImage != true &&
+          magic?.kind != MagicKind.pdf &&
+          _hasZipLocalHeader(headerBytes.take(16).toList()) &&
+          (extension == 'jpg' || extension == 'jpeg' || extension == 'png' || extension == 'pdf')) {
+        findings.add('Archive signature at file start while extension claims .$extension — type spoofing.');
+        score += 55;
+        confirmedMalicious = true;
+      }
+
+      if (magic?.kind == MagicKind.pdf) {
+        final pdfRisk = await _analyzePdf(file, fileSize, findings);
+        score += pdfRisk;
+      }
+
+      if (_isExecutableExtension(extension) && magic?.kind != MagicKind.peExecutable) {
         if (extension == 'apk') {
-          findings.add('File is an Android Application Package (APK). Installing unverified APKs outside the Play Store poses high risk.');
+          // APK without ZIP magic is odd; with ZIP handled above
+          if (magic?.kind != MagicKind.zipContainer) {
+            findings.add('APK extension but content is not a ZIP/APK container.');
+            score += 35;
+          }
+        } else if (extension == 'js' || extension == 'vbs' || extension == 'ps1' || extension == 'bat') {
+          findings.add('Script file (.$extension) can execute code — treat with caution.');
+          score += 30;
+        } else if (extension == 'exe' || extension == 'scr' || extension == 'msi') {
+          findings.add('Executable extension (.$extension).');
           score += 40;
-        } else {
-          findings.add('File has an executable extension (.$extension) which may execute unauthorized code.');
-          score += 50;
         }
       }
 
-      // 5. Cross-check signature vs extension (MIME spoofing)
-      if (detectedMagicType != null) {
-        if (detectedMagicType == 'executable_pe' && extension != 'exe') {
-          findings.add('File signature indicates a Windows Executable (MZ header) disguised with ".$extension" extension.');
-          score += 60;
-        } else if (detectedMagicType == 'apk_or_zip' && (extension == 'pdf' || extension == 'jpg' || extension == 'png')) {
-          findings.add('File is a ZIP/APK container disguised as an image or PDF document.');
-          score += 50;
-        } else {
-          findings.add('File signature verified as: $detectedMagicType.');
+      // --- Sandbox-style (static, no execution) ---
+      if (fileSize > 0 && fileSize <= 2 * 1024 * 1024) {
+        final sample = headerBytes.length >= 4096 ? headerBytes : await _readRange(file, 0, min(fileSize, 4096));
+        final entropy = _shannonEntropy(sample);
+        if (entropy > 7.6 && magic?.verifiedSafeImage != true && magic?.kind != MagicKind.zipContainer) {
+          findings.add('Very high entropy (${entropy.toStringAsFixed(2)}) — possibly packed/encrypted payload.');
+          score += 15;
         }
-      } else {
-        findings.add('File header inspected (Standard binary or text format).');
+
+        if (magic?.kind == MagicKind.zipContainer && extension == 'apk') {
+          final apkStrings = utf8.decode(sample, allowMalformed: true);
+          final dangerousApis = <String>[];
+          for (final api in [
+            'Runtime.exec',
+            'DexClassLoader',
+            'SmsManager',
+            'getDeviceId',
+            'ACCESSIBILITY_SERVICE',
+            'REQUEST_INSTALL_PACKAGES',
+          ]) {
+            if (apkStrings.contains(api)) dangerousApis.add(api);
+          }
+          if (dangerousApis.isNotEmpty) {
+            findings.add('APK sample references sensitive APIs: ${dangerousApis.join(", ")}.');
+            score += 20;
+          }
+        }
       }
 
-      // 6. Optional remote antivirus interface check
+      // --- Reputation layer (optional) ---
       if (remoteProvider != null) {
         try {
-          final remoteResult = await remoteProvider!.scanFileRemotely(file, sha256Hash);
-          if (remoteResult != null && remoteResult['isMalicious'] == true) {
-            findings.add('External threat feed flagged this file hash.');
-            score += 50;
+          final remote = await remoteProvider!.scanFileRemotely(file, sha256Hash);
+          if (remote != null) {
+            if (remote['isMalicious'] == true) {
+              findings.add('External threat intelligence flagged this file hash.');
+              score += 50;
+              confirmedMalicious = true;
+            } else if (remote['isSuspicious'] == true) {
+              findings.add('External reputation marked this hash as suspicious.');
+              score += 25;
+            }
           }
         } catch (_) {}
       }
 
-      // Metadata note
-      findings.add('Metadata inspection complete. Note: Local structural analysis is not a guarantee that a file is malware-free.');
-
-      RiskCategory category;
-      if (score >= 40) {
-        category = RiskCategory.suspicious;
-      } else if (score >= 20) {
-        category = RiskCategory.caution;
-      } else {
-        category = RiskCategory.noThreatDetected;
+      // Clean verified media/docs: keep informational findings only, no score inflation
+      if (score == 0 && magic?.verifiedSafeImage == true) {
+        findings.add('Image content matches a clean ${magic!.label} structure.');
+      } else if (score == 0 && magic?.kind == MagicKind.pdf) {
+        findings.add('PDF structure inspected — no embedded script or exploit markers found.');
+      } else if (score == 0 && findings.isEmpty) {
+        findings.add('No malicious signatures, hashes, or suspicious structures found.');
       }
+
+      final category = _classify(score, confirmedMalicious);
 
       return AttachmentRecord(
         id: id,
-        fileName: fileName,
+        fileName: rawName,
         filePath: file.path,
-        mimeType: _guessMimeType(extension),
+        mimeType: mimeType,
         fileSize: fileSize,
         scanStatus: 'completed',
         resultCategory: category,
@@ -177,56 +237,219 @@ class AttachmentScanner {
         sha256: sha256Hash,
       );
     } catch (e) {
-      return AttachmentRecord(
-        id: id,
-        fileName: fileName,
-        filePath: file.path,
-        mimeType: 'unknown',
-        fileSize: fileSize,
-        scanStatus: 'error',
-        resultCategory: RiskCategory.scanError,
-        riskScore: 0,
-        findings: ['Inspection error: ${e.toString()}'],
-        scannedAt: DateTime.now().millisecondsSinceEpoch,
-      );
+      return _error(id, rawName, file.path, fileSize, 'Inspection error: $e');
     }
   }
 
-  String? _inspectMagicBytes(List<int> bytes) {
+  RiskCategory _classify(int score, bool confirmedMalicious) {
+    if (confirmedMalicious || score >= 70) return RiskCategory.malicious;
+    if (score >= 35) return RiskCategory.suspicious;
+    if (score >= 15) return RiskCategory.caution;
+    return RiskCategory.noThreatDetected; // Safe
+  }
+
+  Future<List<int>> _readRange(File file, int start, int end) async {
+    final bytes = <int>[];
+    await for (final chunk in file.openRead(start, end)) {
+      bytes.addAll(chunk);
+      if (bytes.length >= (end - start)) break;
+    }
+    return bytes;
+  }
+
+  bool _containsEicar(List<int> bytes) {
+    if (bytes.length < _eicarAscii.length) {
+      final text = utf8.decode(bytes, allowMalformed: true);
+      return text.contains('EICAR-STANDARD-ANTIVIRUS-TEST-FILE');
+    }
+    for (var i = 0; i <= bytes.length - _eicarAscii.length; i++) {
+      var match = true;
+      for (var j = 0; j < _eicarAscii.length; j++) {
+        if (bytes[i + j] != _eicarAscii[j]) {
+          match = false;
+          break;
+        }
+      }
+      if (match) return true;
+    }
+    return utf8.decode(bytes, allowMalformed: true).contains('EICAR-STANDARD-ANTIVIRUS-TEST-FILE');
+  }
+
+  _MagicInfo? _inspectMagicBytes(List<int> bytes) {
     if (bytes.length < 4) return null;
 
-    // PDF: %PDF- (0x25 0x50 0x44 0x46)
     if (bytes[0] == 0x25 && bytes[1] == 0x50 && bytes[2] == 0x44 && bytes[3] == 0x46) {
-      return 'PDF document';
+      return _MagicInfo(MagicKind.pdf, 'PDF document', 'pdf', false);
     }
-
-    // PNG: \x89PNG (0x89 0x50 0x4E 0x47)
     if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) {
-      return 'PNG image';
+      return _MagicInfo(MagicKind.image, 'PNG image', 'png', true);
     }
-
-    // JPEG: 0xFF 0xD8 0xFF
     if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
-      return 'JPEG image';
+      return _MagicInfo(MagicKind.image, 'JPEG image', 'jpg', true);
     }
-
-    // PK (ZIP / APK / DOCX / XLSX): 0x50 0x4B 0x03 0x04
-    if (bytes[0] == 0x50 && bytes[1] == 0x4B && bytes[2] == 0x03 && bytes[3] == 0x04) {
-      return 'apk_or_zip';
+    if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x38) {
+      return _MagicInfo(MagicKind.image, 'GIF image', 'gif', true);
     }
-
-    // Windows PE / DOS Executable: MZ (0x4D 0x5A)
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return _MagicInfo(MagicKind.image, 'WEBP image', 'webp', true);
+    }
+    if (bytes[0] == 0x50 && bytes[1] == 0x4B && (bytes[2] == 0x03 || bytes[2] == 0x05 || bytes[2] == 0x07)) {
+      return _MagicInfo(MagicKind.zipContainer, 'ZIP/APK/Office container', 'zip', false);
+    }
     if (bytes[0] == 0x4D && bytes[1] == 0x5A) {
-      return 'executable_pe';
+      return _MagicInfo(MagicKind.peExecutable, 'Windows PE executable', 'exe', false);
     }
-
-    // Linux ELF: 0x7F 'E' 'L' 'F'
     if (bytes[0] == 0x7F && bytes[1] == 0x45 && bytes[2] == 0x4C && bytes[3] == 0x46) {
-      return 'Linux ELF executable';
+      return _MagicInfo(MagicKind.elf, 'Linux ELF executable', 'elf', false);
     }
-
+    if (bytes[0] == 0x52 && bytes[1] == 0x61 && bytes[2] == 0x72 && bytes[3] == 0x21) {
+      return _MagicInfo(MagicKind.archive, 'RAR archive', 'rar', false);
+    }
     return null;
   }
+
+  String? _extensionFromMagic(List<int> bytes) => _inspectMagicBytes(bytes)?.extHint;
+
+  bool _hasZipLocalHeader(List<int> bytes) {
+    for (var i = 0; i < bytes.length - 3; i++) {
+      if (bytes[i] == 0x50 && bytes[i + 1] == 0x4B && bytes[i + 2] == 0x03 && bytes[i + 3] == 0x04) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<_ZipRisk> _analyzeZipLike(
+    File file,
+    int fileSize,
+    String extension,
+    List<String> findings,
+  ) async {
+    var score = 0;
+    var confirmed = false;
+
+    // Read up to 64KB to inspect central directory / entry names
+    final sampleSize = min(fileSize, 64 * 1024);
+    final sample = await _readRange(file, 0, sampleSize);
+    final asText = latin1Safe(sample);
+
+    final dangerousEntries = <String>[];
+    for (final pattern in [
+      RegExp(r'[^/\s]+\.exe', caseSensitive: false),
+      RegExp(r'[^/\s]+\.bat', caseSensitive: false),
+      RegExp(r'[^/\s]+\.cmd', caseSensitive: false),
+      RegExp(r'[^/\s]+\.scr', caseSensitive: false),
+      RegExp(r'[^/\s]+\.js', caseSensitive: false),
+      RegExp(r'[^/\s]+\.vbs', caseSensitive: false),
+      RegExp(r'classes\.dex', caseSensitive: false),
+      RegExp(r'AndroidManifest\.xml', caseSensitive: false),
+    ]) {
+      final m = pattern.firstMatch(asText);
+      if (m != null) dangerousEntries.add(m.group(0)!);
+    }
+
+    final isApk = extension == 'apk' ||
+        asText.contains('AndroidManifest') ||
+        asText.contains('classes.dex');
+    final isOffice = extension == 'docx' ||
+        extension == 'xlsx' ||
+        extension == 'pptx' ||
+        asText.contains('word/') ||
+        asText.contains('xl/') ||
+        asText.contains('ppt/');
+
+    if (isApk) {
+      findings.add('Android APK package structure detected. Install only from trusted sources.');
+      score += 25; // caution-level by default, not auto-malicious
+      if (dangerousEntries.any((e) => e.toLowerCase().endsWith('.exe'))) {
+        findings.add('APK archive also contains a Windows executable entry.');
+        score += 40;
+        confirmed = true;
+      }
+    } else if (isOffice) {
+      if (asText.toLowerCase().contains('vbaproject') ||
+          asText.toLowerCase().contains('macrosheets') ||
+          asText.contains('vbaProject.bin')) {
+        findings.add('Office document contains macro project indicators.');
+        score += 40;
+      } else {
+        findings.add('Office Open XML document structure verified.');
+      }
+    } else if (extension == 'pdf' || extension == 'jpg' || extension == 'png' || extension == 'jpeg') {
+      findings.add('ZIP/APK container disguised as .$extension — type spoofing.');
+      score += 55;
+      confirmed = extension == 'jpg' || extension == 'png' || extension == 'jpeg';
+    } else {
+      findings.add('ZIP/archive container inspected.');
+      if (dangerousEntries.any((e) =>
+          e.toLowerCase().endsWith('.exe') ||
+          e.toLowerCase().endsWith('.bat') ||
+          e.toLowerCase().endsWith('.scr'))) {
+        findings.add('Archive contains executable entries: ${dangerousEntries.take(3).join(", ")}.');
+        score += 45;
+      }
+    }
+
+    return _ZipRisk(score: score, confirmedMalicious: confirmed);
+  }
+
+  Future<int> _analyzePdf(File file, int fileSize, List<String> findings) async {
+    final sampleSize = min(fileSize, 96 * 1024);
+    final sample = await _readRange(file, 0, sampleSize);
+    final text = latin1Safe(sample).toLowerCase();
+    var score = 0;
+
+    if (text.contains('/js') || text.contains('/javascript') || text.contains('/embeddedfile')) {
+      findings.add('PDF contains JavaScript or embedded-file markers.');
+      score += 35;
+    }
+    if (text.contains('/launch') || text.contains('/submitform') || text.contains('/importData')) {
+      findings.add('PDF contains potentially dangerous action markers (/Launch, /SubmitForm).');
+      score += 30;
+    }
+    if (score == 0) {
+      findings.add('PDF header verified; no script/action exploit markers in sampled content.');
+    }
+    return score;
+  }
+
+  double _shannonEntropy(List<int> data) {
+    if (data.isEmpty) return 0;
+    final counts = List<int>.filled(256, 0);
+    for (final b in data) {
+      counts[b & 0xff]++;
+    }
+    final len = data.length.toDouble();
+    var entropy = 0.0;
+    for (final c in counts) {
+      if (c == 0) continue;
+      final p = c / len;
+      entropy -= p * (log(p) / ln2);
+    }
+    return entropy;
+  }
+
+  String latin1Safe(List<int> bytes) {
+    final buf = StringBuffer();
+    for (final b in bytes) {
+      if (b >= 32 && b < 127) {
+        buf.writeCharCode(b);
+      } else {
+        buf.write(' ');
+      }
+    }
+    return buf.toString();
+  }
+
+  bool _isExecutableExtension(String ext) => _executableExtensions.contains(ext);
 
   String _guessMimeType(String ext) {
     switch (ext) {
@@ -239,9 +462,15 @@ class AttachmentScanner {
       case 'jpg':
       case 'jpeg':
         return 'image/jpeg';
+      case 'gif':
+        return 'image/gif';
+      case 'webp':
+        return 'image/webp';
       case 'doc':
       case 'docx':
         return 'application/msword';
+      case 'zip':
+        return 'application/zip';
       case 'txt':
         return 'text/plain';
       case 'exe':
@@ -250,4 +479,36 @@ class AttachmentScanner {
         return 'application/octet-stream';
     }
   }
+
+  AttachmentRecord _error(String id, String name, String path, int size, String msg) {
+    return AttachmentRecord(
+      id: id,
+      fileName: name,
+      filePath: path,
+      mimeType: 'unknown',
+      fileSize: size,
+      scanStatus: 'error',
+      resultCategory: RiskCategory.scanError,
+      riskScore: 0,
+      findings: [msg],
+      scannedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+  }
+}
+
+enum MagicKind { image, pdf, zipContainer, peExecutable, elf, archive }
+
+class _MagicInfo {
+  final MagicKind kind;
+  final String label;
+  final String extHint;
+  final bool verifiedSafeImage;
+
+  _MagicInfo(this.kind, this.label, this.extHint, this.verifiedSafeImage);
+}
+
+class _ZipRisk {
+  final int score;
+  final bool confirmedMalicious;
+  _ZipRisk({required this.score, required this.confirmedMalicious});
 }

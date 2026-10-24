@@ -32,6 +32,13 @@ class AppDatabase {
     return await openDatabase(
       path,
       version: databaseVersion,
+      onConfigure: (db) async {
+        // WAL reduces lock crashes when native listener + Flutter write together
+        try {
+          await db.execute('PRAGMA journal_mode=WAL');
+          await db.execute('PRAGMA busy_timeout=3000');
+        } catch (_) {}
+      },
       onCreate: (db, version) async {
         await _createTables(db);
       },

@@ -45,6 +45,28 @@ class MainActivity : FlutterActivity() {
                     openNotificationListenerSettings()
                     result.success(true)
                 }
+                "getInstalledApps" -> {
+                    val packagesToCheck = call.argument<List<String>>("packages") ?: emptyList()
+                    val pm = applicationContext.packageManager
+                    val installedList = mutableListOf<String>()
+
+                    for (pkg in packagesToCheck) {
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                pm.getPackageInfo(pkg, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pm.getPackageInfo(pkg, 0)
+                            }
+                            installedList.add(pkg)
+                        } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+                            // Not installed
+                        } catch (e: Exception) {
+                            android.util.Log.d("MainActivity", "getPackageInfo error for $pkg: ${e.message}")
+                        }
+                    }
+                    result.success(installedList)
+                }
                 "getSharedFile" -> {
                     result.success(pendingSharedFilePath)
                 }
@@ -96,7 +118,11 @@ class MainActivity : FlutterActivity() {
                     eventSink = events
                     SafeShareNotificationListener.liveEventListener = { map ->
                         runOnUiThread {
-                            eventSink?.success(map)
+                            try {
+                                eventSink?.success(HashMap(map))
+                            } catch (e: Exception) {
+                                android.util.Log.e("MainActivity", "EventSink failed: ${e.message}")
+                            }
                         }
                     }
                 }

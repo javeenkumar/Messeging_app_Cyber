@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
+import '../../core/constants/monitored_apps.dart';
 import '../database/app_database.dart';
 
 class SettingsRepository {
@@ -10,12 +11,7 @@ class SettingsRepository {
   static const String keyRemoteReputationEnabled = 'remote_reputation_enabled';
   static const String keyAutoScanFiles = 'auto_scan_files';
 
-  static const List<String> defaultPackages = [
-    'com.whatsapp',
-    'com.whatsapp.w4b',
-    'com.google.android.apps.messaging',
-    'org.telegram.messenger',
-  ];
+  static List<String> get defaultPackages => MonitoredApps.allPackageNames;
 
   SettingsRepository({AppDatabase? appDatabase})
       : _appDatabase = appDatabase ?? AppDatabase();

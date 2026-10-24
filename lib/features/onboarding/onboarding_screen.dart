@@ -4,6 +4,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_spacing.dart';
 import '../../providers/notification_provider.dart';
 import '../../providers/settings_provider.dart';
+import '../../services/permission_service.dart';
 import '../navigation/main_nav_screen.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -14,12 +15,19 @@ class OnboardingScreen extends StatefulWidget {
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen> with WidgetsBindingObserver {
+  bool _runtimeNotificationsGranted = false;
+  bool _storageGranted = false;
+  bool _requestingPermissions = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<NotificationProvider>().checkPermissionStatus();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _requestAllPermissions();
+      if (mounted) {
+        context.read<NotificationProvider>().checkPermissionStatus();
+      }
     });
   }
 
@@ -36,7 +44,27 @@ class _OnboardingScreenState extends State<OnboardingScreen> with WidgetsBinding
     }
   }
 
+  Future<void> _requestAllPermissions() async {
+    if (_requestingPermissions) return;
+    setState(() => _requestingPermissions = true);
+    try {
+      final result = await PermissionService.requestStartupPermissions();
+      if (!mounted) return;
+      setState(() {
+        _runtimeNotificationsGranted = result['notifications'] == true;
+        _storageGranted = result['storage'] == true;
+      });
+    } finally {
+      if (mounted) setState(() => _requestingPermissions = false);
+    }
+  }
+
   Future<void> _handleContinue() async {
+    // Ensure permissions were prompted before entering the app
+    if (!_runtimeNotificationsGranted || !_storageGranted) {
+      await _requestAllPermissions();
+    }
+    if (!mounted) return;
     await context.read<SettingsProvider>().completeOnboarding();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
@@ -47,7 +75,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> with WidgetsBinding
   @override
   Widget build(BuildContext context) {
     final notifProvider = context.watch<NotificationProvider>();
-    final isGranted = notifProvider.isMonitoringActive;
+    final isListenerGranted = notifProvider.isMonitoringActive;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -61,7 +89,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> with WidgetsBinding
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const SizedBox(height: AppSpacing.md),
-              // Brand mark
               Row(
                 children: [
                   Container(
@@ -103,7 +130,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> with WidgetsBinding
               ),
               const SizedBox(height: AppSpacing.lg),
 
-              // Title & Description
               const Text(
                 'AI-Powered Message Scam Protection',
                 style: TextStyle(
@@ -125,7 +151,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> with WidgetsBinding
               ),
               const SizedBox(height: AppSpacing.lg),
 
-              // Privacy & Technical Guarantees
               Expanded(
                 child: ListView(
                   children: [
@@ -144,74 +169,46 @@ class _OnboardingScreenState extends State<OnboardingScreen> with WidgetsBinding
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     _buildInfoTile(
-                      icon: Icons.visibility_outlined,
-                      title: 'Hidden Content Transparency',
+                      icon: Icons.folder_open_outlined,
+                      title: 'Why File Access is Needed',
                       description:
-                          'If an app hides its notification preview (e.g. "New message"), SafeShare marks it as "Not scanned" rather than making false claims.',
+                          'File access lets SafeShare scan shared documents/APKs and save safe media previews to Downloads.',
                     ),
                     const SizedBox(height: AppSpacing.md),
 
-                    // Permission Box
-                    Container(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      decoration: BoxDecoration(
-                        color: isGranted ? AppColors.safeGreenBg : AppColors.surface,
-                        borderRadius: AppSpacing.borderRadiusMd,
-                        border: Border.all(
-                          color: isGranted ? AppColors.safeGreenBorder : AppColors.border,
-                          width: 1.0,
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                isGranted ? Icons.check_circle_outline : Icons.info_outline,
-                                size: 18.0,
-                                color: isGranted ? AppColors.safeGreen : AppColors.warningAmber,
-                              ),
-                              const SizedBox(width: AppSpacing.xs),
-                              Text(
-                                isGranted ? 'Notification Access Granted' : 'Notification Access Required',
-                                style: TextStyle(
-                                  fontSize: 14.0,
-                                  fontWeight: FontWeight.w600,
-                                  color: isGranted ? AppColors.safeGreen : AppColors.textPrimary,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Text(
-                            isGranted
-                                ? 'SafeShare is authorized to inspect notifications from supported messaging applications.'
-                                : 'Grant SafeShare access in Android System Settings so it can inspect incoming notifications.',
-                            style: const TextStyle(
-                              fontSize: 13.0,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                          if (!isGranted) ...[
-                            const SizedBox(height: AppSpacing.sm),
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                onPressed: () => notifProvider.openSettings(),
-                                icon: const Icon(Icons.settings, size: 16.0),
-                                label: const Text('Open Android Settings'),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
+                    // Runtime permissions batch status
+                    _buildPermissionStatusCard(
+                      title: 'App Permissions',
+                      granted: _runtimeNotificationsGranted && _storageGranted,
+                      grantedText: 'Notification and file access permissions granted.',
+                      deniedText:
+                          'Allow notification and file access when Android prompts you. Both are requested together.',
+                      actionLabel: _requestingPermissions ? 'Requesting…' : 'Allow Permissions',
+                      onAction: _requestingPermissions ? null : _requestAllPermissions,
+                      details: [
+                        'Notifications: ${_runtimeNotificationsGranted ? 'Granted' : 'Needed'}',
+                        'File / Media: ${_storageGranted ? 'Granted' : 'Needed'}',
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+
+                    // Notification listener (system settings — cannot be runtime dialog)
+                    _buildPermissionStatusCard(
+                      title: isListenerGranted
+                          ? 'Notification Listener Granted'
+                          : 'Notification Listener Required',
+                      granted: isListenerGranted,
+                      grantedText:
+                          'SafeShare is authorized to inspect notifications from supported messaging applications.',
+                      deniedText:
+                          'Open Android Settings and enable SafeShare under Notification access so messages can be scanned automatically.',
+                      actionLabel: 'Open Android Settings',
+                      onAction: isListenerGranted ? null : () => notifProvider.openSettings(),
                     ),
                   ],
                 ),
               ),
 
-              // Bottom Actions
               const SizedBox(height: AppSpacing.sm),
               SizedBox(
                 width: double.infinity,
@@ -222,7 +219,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> with WidgetsBinding
                     backgroundColor: AppColors.primary,
                   ),
                   child: Text(
-                    isGranted ? 'Continue to SafeShare' : 'Continue (Manual Scanning Mode)',
+                    isListenerGranted
+                        ? 'Continue to SafeShare'
+                        : 'Continue (Manual Scanning Mode)',
                     style: const TextStyle(
                       fontSize: 15.0,
                       fontWeight: FontWeight.w600,
@@ -243,6 +242,81 @@ class _OnboardingScreenState extends State<OnboardingScreen> with WidgetsBinding
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildPermissionStatusCard({
+    required String title,
+    required bool granted,
+    required String grantedText,
+    required String deniedText,
+    required String actionLabel,
+    VoidCallback? onAction,
+    List<String>? details,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: granted ? AppColors.safeGreenBg : AppColors.surface,
+        borderRadius: AppSpacing.borderRadiusMd,
+        border: Border.all(
+          color: granted ? AppColors.safeGreenBorder : AppColors.border,
+          width: 1.0,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                granted ? Icons.check_circle_outline : Icons.info_outline,
+                size: 18.0,
+                color: granted ? AppColors.safeGreen : AppColors.warningAmber,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14.0,
+                    fontWeight: FontWeight.w600,
+                    color: granted ? AppColors.safeGreen : AppColors.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            granted ? grantedText : deniedText,
+            style: const TextStyle(
+              fontSize: 13.0,
+              color: AppColors.textSecondary,
+            ),
+          ),
+          if (details != null) ...[
+            const SizedBox(height: AppSpacing.xs),
+            ...details.map(
+              (line) => Text(
+                '• $line',
+                style: const TextStyle(fontSize: 12.5, color: AppColors.textSecondary),
+              ),
+            ),
+          ],
+          if (onAction != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: onAction,
+                icon: const Icon(Icons.security, size: 16.0),
+                label: Text(actionLabel),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

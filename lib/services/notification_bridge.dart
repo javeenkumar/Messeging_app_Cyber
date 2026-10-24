@@ -35,6 +35,24 @@ class NotificationBridge {
     }
   }
 
+  /// Queries Android PackageManager to see which of [packages] are installed on the device.
+  Future<List<String>> getInstalledApps(List<String> packages) async {
+    try {
+      final List<dynamic>? installed = await _methodChannel.invokeMethod(
+        'getInstalledApps',
+        {'packages': packages},
+      );
+      if (installed != null) {
+        return installed.map((e) => e.toString()).toList();
+      }
+      return packages; // Fallback: allow toggling if platform check is unavailable (e.g. desktop/unit test)
+    } on PlatformException {
+      return packages;
+    } catch (_) {
+      return packages;
+    }
+  }
+
   /// Retrieves file path if app was opened via Android share menu.
   Future<String?> getSharedFile() async {
     try {
@@ -80,7 +98,20 @@ class NotificationBridge {
   Stream<Map<String, dynamic>> get notificationStream {
     _notificationStream ??= _eventChannel
         .receiveBroadcastStream()
-        .map((event) => Map<String, dynamic>.from(event as Map));
+        .map(_safeMapFromEvent)
+        .where((event) => event.isNotEmpty);
     return _notificationStream!;
+  }
+
+  /// Defensive cast — bad payloads must never crash the app.
+  static Map<String, dynamic> _safeMapFromEvent(dynamic event) {
+    try {
+      if (event is Map) {
+        return event.map((key, value) => MapEntry(key.toString(), value));
+      }
+    } catch (e) {
+      // ignore malformed events
+    }
+    return const {};
   }
 }

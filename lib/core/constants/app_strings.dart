@@ -6,11 +6,14 @@ class AppStrings {
   static const String appTagline = 'AI-Powered Message Scam Detection';
   static const String projectVersion = '1.0.3 (Production Release)';
 
-  // Result Labels (Strictly following specification Section 5)
+  // Result Labels
+  static const String labelMalicious = 'Malicious';
   static const String labelSuspicious = 'Suspicious';
   static const String labelCaution = 'Caution';
-  static const String labelNoKnownThreat = 'No known threat detected';
+  static const String labelSafe = 'Safe';
+  static const String labelNoKnownThreat = 'Safe';
   static const String labelNotScanned = 'Not scanned';
+  static const String labelScanning = 'Scanning…';
   static const String labelScanError = 'Scan error';
 
   // Disclaimers

@@ -7,6 +7,7 @@ import 'providers/attachment_provider.dart';
 import 'providers/notification_provider.dart';
 import 'providers/scan_history_provider.dart';
 import 'providers/settings_provider.dart';
+import 'services/permission_service.dart';
 
 class SafeShareApp extends StatelessWidget {
   const SafeShareApp({super.key});
@@ -42,12 +43,14 @@ class _AppRootState extends State<_AppRoot> {
   void initState() {
     super.initState();
     // Safely initialize providers after the first frame completes to prevent build-time setState errors
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) {
-        context.read<SettingsProvider>().loadSettings();
-        context.read<NotificationProvider>().initialize();
-        context.read<AttachmentProvider>().loadAttachmentHistory();
-      }
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      // Request notification + file access permissions together on startup
+      await PermissionService.requestStartupPermissions();
+      if (!mounted) return;
+      context.read<SettingsProvider>().loadSettings();
+      context.read<NotificationProvider>().initialize();
+      context.read<AttachmentProvider>().loadAttachmentHistory();
     });
   }
 

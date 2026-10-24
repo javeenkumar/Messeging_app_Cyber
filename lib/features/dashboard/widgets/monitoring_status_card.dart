@@ -5,105 +5,200 @@ import '../../../core/constants/app_spacing.dart';
 class MonitoringStatusCard extends StatelessWidget {
   final bool isMonitoringActive;
   final VoidCallback onOpenSettings;
+  final VoidCallback onScanNewFile;
   final VoidCallback onRefresh;
 
   const MonitoringStatusCard({
     super.key,
     required this.isMonitoringActive,
     required this.onOpenSettings,
+    required this.onScanNewFile,
     required this.onRefresh,
   });
 
   @override
   Widget build(BuildContext context) {
-    final statusColor = isMonitoringActive ? AppColors.safeGreen : AppColors.warningAmber;
-    final statusBg = isMonitoringActive ? AppColors.safeGreenBg : AppColors.warningAmberBg;
-    final statusBorder = isMonitoringActive ? AppColors.safeGreenBorder : AppColors.warningAmberBorder;
-
     return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: AppSpacing.borderRadiusMd,
-        border: Border.all(color: AppColors.border, width: 1.0),
+        color: AppColors.surfaceContainerLow,
+        borderRadius: AppSpacing.borderRadiusXl,
+        border: Border.all(
+          color: isMonitoringActive
+              ? AppColors.primary.withOpacity(0.12)
+              : AppColors.warningAmberBorder,
+          width: 1.0,
+        ),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Stack(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 8.0,
-                height: 8.0,
-                decoration: BoxDecoration(
-                  color: statusColor,
-                  shape: BoxShape.circle,
+          // Subtle Watermark Shield in top-right
+          Positioned(
+            right: 12.0,
+            top: 12.0,
+            child: IgnorePointer(
+              child: Opacity(
+                opacity: 0.08,
+                child: Icon(
+                  Icons.shield_rounded,
+                  size: 96.0,
+                  color: isMonitoringActive
+                      ? AppColors.primary
+                      : AppColors.warningAmber,
                 ),
               ),
-              const SizedBox(width: AppSpacing.xs),
-              Text(
-                isMonitoringActive ? 'Monitoring Active' : 'Notification Access Needed',
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
-                  letterSpacing: -0.1,
-                ),
-              ),
-              const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8.0, vertical: 2.0),
-                decoration: BoxDecoration(
-                  color: statusBg,
-                  borderRadius: AppSpacing.borderRadiusSm,
-                  border: Border.all(color: statusBorder, width: 1.0),
-                ),
-                child: Text(
-                  isMonitoringActive ? 'Listening' : 'Action Required',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: statusColor,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.xs),
-          Text(
-            isMonitoringActive
-                ? 'SafeShare is securely listening for incoming messages from WhatsApp and enabled messaging apps to analyze scam patterns.'
-                : 'Android notification listener permission is currently disabled. Enable access in Android settings so SafeShare can intercept and analyze scam messages.',
-            style: const TextStyle(
-              fontSize: 13.0,
-              color: AppColors.textSecondary,
-              height: 1.4,
             ),
           ),
-          if (!isMonitoringActive) ...[
-            const SizedBox(height: AppSpacing.sm),
-            Row(
+
+          Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                ElevatedButton.icon(
-                  onPressed: onOpenSettings,
-                  icon: const Icon(Icons.settings_outlined, size: 16.0),
-                  label: const Text('Enable in Settings'),
-                  style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 8.0),
-                    textStyle: const TextStyle(fontSize: 13.0, fontWeight: FontWeight.w600),
+                // Top Status Row: Pill + Auto-Guard label
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10.0,
+                        vertical: 4.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isMonitoringActive
+                            ? AppColors.safeGreenBg
+                            : AppColors.warningAmberBg,
+                        borderRadius: AppSpacing.borderRadiusPill,
+                        border: Border.all(
+                          color: isMonitoringActive
+                              ? AppColors.safeGreenBorder
+                              : AppColors.warningAmberBorder,
+                          width: 1.0,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6.5,
+                            height: 6.5,
+                            decoration: BoxDecoration(
+                              color: isMonitoringActive
+                                  ? AppColors.safeGreen
+                                  : AppColors.warningAmber,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6.0),
+                          Text(
+                            isMonitoringActive
+                                ? 'PROTECTION ACTIVE'
+                                : 'ACTION REQUIRED',
+                            style: TextStyle(
+                              color: isMonitoringActive
+                                  ? AppColors.safeGreenDeep
+                                  : AppColors.warningAmberDeep,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: 'monospace',
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      isMonitoringActive ? 'Auto-guard ON' : 'Listener Paused',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: AppColors.textMuted,
+                        fontFamily: 'monospace',
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12.0),
+
+                // Title
+                Text(
+                  isMonitoringActive ? 'Your Device is Safe' : 'Security Protection Paused',
+                  style: const TextStyle(
+                    fontSize: 20.0,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textHeading,
+                    letterSpacing: -0.4,
                   ),
                 ),
-                const SizedBox(width: AppSpacing.xs),
-                OutlinedButton(
-                  onPressed: onRefresh,
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 8.0),
+                const SizedBox(height: 4.0),
+
+                // Body description
+                Text(
+                  isMonitoringActive
+                      ? 'Real-time background scanning active for incoming downloads, shared links, and chat attachments across all messaging apps.'
+                      : 'Notification listener permission is disabled. Grant access in Android Settings so SafeShare can intercept scam links and malicious files.',
+                  style: const TextStyle(
+                    fontSize: 13.0,
+                    color: AppColors.textSecondary,
+                    height: 1.4,
                   ),
-                  child: const Text('Check Status', style: TextStyle(fontSize: 13.0)),
                 ),
+                const SizedBox(height: 14.0),
+
+                // Primary Hero Action Trigger
+                if (isMonitoringActive)
+                  SizedBox(
+                    width: double.infinity,
+                    height: 42.0,
+                    child: ElevatedButton.icon(
+                      onPressed: onScanNewFile,
+                      icon: const Icon(Icons.file_open_rounded, size: 18.0),
+                      label: const Text('Scan New File'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: AppSpacing.borderRadiusMd,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 42.0,
+                          child: ElevatedButton.icon(
+                            onPressed: onOpenSettings,
+                            icon: const Icon(Icons.admin_panel_settings_rounded, size: 18.0),
+                            label: const Text('Enable in Settings'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: AppSpacing.borderRadiusMd,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8.0),
+                      IconButton.outlined(
+                        onPressed: onRefresh,
+                        tooltip: 'Check Status',
+                        icon: const Icon(Icons.refresh_rounded, size: 20.0),
+                        style: IconButton.styleFrom(
+                          side: const BorderSide(color: AppColors.borderStrong),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: AppSpacing.borderRadiusMd,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
               ],
             ),
-          ],
+          ),
         ],
       ),
     );

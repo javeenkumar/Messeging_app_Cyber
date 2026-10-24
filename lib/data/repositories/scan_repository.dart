@@ -69,6 +69,7 @@ class ScanRepository {
   Future<List<ScanRecord>> getScanRecords({
     String? searchQuery,
     RiskCategory? categoryFilter,
+    List<RiskCategory>? categoryFilters,
     String? packageFilter,
     String sortOrder = 'newest',
     int? limit,
@@ -85,9 +86,19 @@ class ScanRepository {
       whereArgs.addAll([pattern, pattern, pattern]);
     }
 
-    if (categoryFilter != null) {
-      whereClauses.add('resultCategory = ?');
-      whereArgs.add(categoryFilter.name);
+    if (categoryFilters != null && categoryFilters.isNotEmpty) {
+      final placeholders = List.filled(categoryFilters.length, '?').join(', ');
+      whereClauses.add('resultCategory IN ($placeholders)');
+      whereArgs.addAll(categoryFilters.map((c) => c.name));
+    } else if (categoryFilter != null) {
+      if (categoryFilter == RiskCategory.suspicious) {
+        // Suspicious filter includes both suspicious and caution items so users see all flagged alerts
+        whereClauses.add('resultCategory IN (?, ?)');
+        whereArgs.addAll([RiskCategory.suspicious.name, RiskCategory.caution.name]);
+      } else {
+        whereClauses.add('resultCategory = ?');
+        whereArgs.add(categoryFilter.name);
+      }
     }
 
     if (packageFilter != null && packageFilter.isNotEmpty) {
@@ -138,8 +149,8 @@ class ScanRepository {
 
     final suspiciousResult = Sqflite.firstIntValue(
       await db.rawQuery(
-        'SELECT COUNT(*) FROM ${AppDatabase.tableScanRecords} WHERE resultCategory = ?',
-        [RiskCategory.suspicious.name],
+        'SELECT COUNT(*) FROM ${AppDatabase.tableScanRecords} WHERE resultCategory IN (?, ?)',
+        [RiskCategory.suspicious.name, RiskCategory.malicious.name],
       ),
     ) ?? 0;
 

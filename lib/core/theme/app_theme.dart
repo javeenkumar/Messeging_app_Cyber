@@ -11,12 +11,11 @@ class AppTheme {
       useMaterial3: true,
       brightness: Brightness.light,
       scaffoldBackgroundColor: AppColors.background,
-      fontFamily: null, // System sans-serif for standard Android readability
       colorScheme: const ColorScheme(
         brightness: Brightness.light,
         primary: AppColors.primary,
         onPrimary: Colors.white,
-        secondary: AppColors.primaryHover,
+        secondary: AppColors.secondary,
         onSecondary: Colors.white,
         error: AppColors.alertRed,
         onError: Colors.white,
@@ -25,7 +24,7 @@ class AppTheme {
       ),
       appBarTheme: const AppBarTheme(
         backgroundColor: AppColors.surface,
-        foregroundColor: AppColors.textPrimary,
+        foregroundColor: AppColors.textHeading,
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: false,
@@ -35,18 +34,18 @@ class AppTheme {
           statusBarBrightness: Brightness.light,
         ),
         titleTextStyle: TextStyle(
-          color: AppColors.textPrimary,
-          fontSize: 20.0,
-          fontWeight: FontWeight.w600,
+          color: AppColors.textHeading,
+          fontSize: 18.0,
+          fontWeight: FontWeight.w700,
           letterSpacing: -0.3,
         ),
         iconTheme: IconThemeData(
-          color: AppColors.textPrimary,
-          size: 20.0,
+          color: AppColors.textHeading,
+          size: 22.0,
         ),
       ),
       dividerTheme: const DividerThemeData(
-        color: AppColors.border,
+        color: AppColors.borderSubtle,
         thickness: 1.0,
         space: 1.0,
       ),
@@ -55,8 +54,8 @@ class AppTheme {
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          side: BorderSide(color: AppColors.border, width: 1.0),
-          borderRadius: AppSpacing.borderRadiusMd,
+          side: BorderSide(color: AppColors.borderSubtle, width: 1.0),
+          borderRadius: AppSpacing.borderRadiusXl,
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -69,7 +68,7 @@ class AppTheme {
             vertical: AppSpacing.sm,
           ),
           shape: const RoundedRectangleBorder(
-            borderRadius: AppSpacing.borderRadiusSm,
+            borderRadius: AppSpacing.borderRadiusMd,
           ),
           textStyle: const TextStyle(
             fontSize: 14.0,
@@ -80,70 +79,75 @@ class AppTheme {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          foregroundColor: AppColors.textPrimary,
+          foregroundColor: AppColors.textHeading,
           elevation: 0,
-          side: const BorderSide(color: AppColors.border, width: 1.0),
+          side: const BorderSide(color: AppColors.borderSubtle, width: 1.0),
+          backgroundColor: AppColors.surface,
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.md,
             vertical: AppSpacing.sm,
           ),
           shape: const RoundedRectangleBorder(
-            borderRadius: AppSpacing.borderRadiusSm,
+            borderRadius: AppSpacing.borderRadiusMd,
           ),
           textStyle: const TextStyle(
-            fontSize: 14.0,
-            fontWeight: FontWeight.w500,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: AppColors.surface,
+        fillColor: AppColors.surfaceSubtle,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.md,
           vertical: AppSpacing.sm,
         ),
         border: OutlineInputBorder(
-          borderRadius: AppSpacing.borderRadiusSm,
-          borderSide: const BorderSide(color: AppColors.border, width: 1.0),
+          borderRadius: AppSpacing.borderRadiusMd,
+          borderSide: const BorderSide(color: AppColors.borderSubtle, width: 1.0),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: AppSpacing.borderRadiusSm,
-          borderSide: const BorderSide(color: AppColors.border, width: 1.0),
+          borderRadius: AppSpacing.borderRadiusMd,
+          borderSide: const BorderSide(color: AppColors.borderSubtle, width: 1.0),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: AppSpacing.borderRadiusSm,
+          borderRadius: AppSpacing.borderRadiusMd,
           borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
         ),
         hintStyle: const TextStyle(
-          color: AppColors.textTertiary,
+          color: AppColors.textMuted,
           fontSize: 14.0,
         ),
       ),
       textTheme: const TextTheme(
-        // Screen titles: 24–28 sp, medium or semibold
-        headlineMedium: TextStyle(
-          fontSize: 26.0,
-          fontWeight: FontWeight.w600,
-          color: AppColors.textPrimary,
+        headlineLarge: TextStyle(
+          fontSize: 28.0,
+          fontWeight: FontWeight.w700,
+          color: AppColors.textHeading,
           letterSpacing: -0.5,
           height: 1.25,
         ),
-        // Section headings: 16–18 sp
+        headlineMedium: TextStyle(
+          fontSize: 22.0,
+          fontWeight: FontWeight.w700,
+          color: AppColors.textHeading,
+          letterSpacing: -0.4,
+          height: 1.25,
+        ),
         titleMedium: TextStyle(
           fontSize: 17.0,
           fontWeight: FontWeight.w600,
-          color: AppColors.textPrimary,
+          color: AppColors.textHeading,
           letterSpacing: -0.2,
           height: 1.3,
         ),
         titleSmall: TextStyle(
           fontSize: 15.0,
           fontWeight: FontWeight.w600,
-          color: AppColors.textPrimary,
+          color: AppColors.textHeading,
           height: 1.3,
         ),
-        // Body text: 14–16 sp
         bodyLarge: TextStyle(
           fontSize: 15.0,
           fontWeight: FontWeight.w400,
@@ -156,32 +160,39 @@ class AppTheme {
           color: AppColors.textSecondary,
           height: 1.4,
         ),
-        // Supporting labels: 12–13 sp
         bodySmall: TextStyle(
-          fontSize: 12.5,
+          fontSize: 12.0,
           fontWeight: FontWeight.w400,
-          color: AppColors.textSecondary,
+          color: AppColors.textMuted,
           height: 1.35,
         ),
+        labelMedium: TextStyle(
+          fontSize: 11.0,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textMuted,
+          letterSpacing: 0.5,
+          fontFamily: 'monospace',
+        ),
         labelSmall: TextStyle(
-          fontSize: 11.5,
-          fontWeight: FontWeight.w500,
-          color: AppColors.textSecondary,
-          letterSpacing: 0.2,
+          fontSize: 10.0,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textMuted,
+          letterSpacing: 0.6,
+          fontFamily: 'monospace',
         ),
       ),
       bottomNavigationBarTheme: const BottomNavigationBarThemeData(
         backgroundColor: AppColors.surface,
         selectedItemColor: AppColors.primary,
-        unselectedItemColor: AppColors.textSecondary,
+        unselectedItemColor: AppColors.textMuted,
         elevation: 0,
         type: BottomNavigationBarType.fixed,
         selectedLabelStyle: TextStyle(
-          fontSize: 12.0,
+          fontSize: 11.5,
           fontWeight: FontWeight.w600,
         ),
         unselectedLabelStyle: TextStyle(
-          fontSize: 12.0,
+          fontSize: 11.5,
           fontWeight: FontWeight.w500,
         ),
       ),
